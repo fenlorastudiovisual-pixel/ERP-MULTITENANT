@@ -302,9 +302,12 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 
 ## Pendiente recordatorio: Access automático (no cerrar hasta organizar Samjuro)
 
-- [ ] Crear el token de Cloudflare con permiso **Access: Apps and Policies → Edit** siguiendo la receta del README (secreto local, nunca en el repo).
-- [ ] Guardar `CF_API_TOKEN` y `CF_ACCOUNT_ID` con `wrangler secret put` y volver a desplegar.
-- [ ] Confirmar en la app `ERP Multitenant - Recuperacion` que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
-- [ ] Probar alta/cambio de negocio y verificar que `PUT /api/state` devuelve `access.enabled: true` y `added: 1` con el correo real del propietario.
+- [x] `CF_ACCOUNT_ID` guardado en el Worker desde `npx wrangler whoami --json` (cuenta **Fenlorastudiovisual@gmail.com's Account**). No se imprimió ni se versionó.
+- [ ] Crear el token con permiso **Access: Apps and Policies → Edit**, política de cuenta, 90 días de vigencia (anotar vencimiento). Receta paso a paso en `README.md`. Nunca pegar el secreto en el chat ni en el repo.
+- [ ] Guardar `CF_API_TOKEN` con `wrangler secret put` y verificar solo los nombres con `wrangler secret list`.
+- [ ] Volver a desplegar (`npm run deploy`) y confirmar que `/negocio` sigue en 200 y los estáticos en 200.
+- [ ] En la app `ERP Multitenant - Recuperacion`, confirmar que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
+- [ ] Con sesión de Super Admin, guardar el estado (`PUT /api/state`) y comprobar `access.enabled: true`, `failed: 0` y `added ≥ 1` con el correo real del propietario; repetir la segunda vez debe dar `unchanged ≥ 1` y `added: 0`.
+- [ ] Renovar el token antes de los 90 días; al vencer, `access.enabled` sigue en `true` pero `failed` crece: hay que reemplazar el secret.
 - [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
-- [ ] Recordar que el código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.
+- [ ] El código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.

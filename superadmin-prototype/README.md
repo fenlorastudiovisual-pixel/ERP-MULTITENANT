@@ -92,16 +92,26 @@ Condición indispensable: el correo del negocio debe estar permitido en la aplic
 
 **No actives Google y no toques ninguna otra aplicación de Zero Trust.**
 
-#### Receta del token de Cloudflare para corregir Access
+#### Receta del token de Cloudflare para automatizar Access
 
-Si hay que crear el token de API otra vez:
+Hazlo en un navegador donde ya estés autenticado en Cloudflare (el navegador integrado de OpenCode no tiene sesión y te manda al login de Google).
 
-1. **dash.cloudflare.com/profile/api-tokens** → **Create Token** → **Start from scratch**.
-2. **Start with an account policy** → cuenta **Fenlorastudiovisual@gmail.com's Account**.
-3. En *Choose a permission*, busca **Access** → **Cloudflare One / Zero Trust** → **Access: Apps and Policies** → botón **Edit** (el contador debe quedar en `1/74`; no marques *Revoke*).
-4. Cierra el desplegable **haciendo clic con el mouse fuera** (no con `Esc`, porque sale de todo el formulario).
-5. **Token expiration** → `7 days`. **Client IP address filtering** → vacío.
-6. **Continue to summary** → **Create Token** → **Copy**. Guárdalo solo en local, nunca en el repositorio.
+1. Abre **https://dash.cloudflare.com/profile/api-tokens** → **My Profile → API Tokens** → **Create Token**.
+2. **Token name**: `ERP - Access recuperacion correos`.
+3. Elige **Start from scratch** (no uses una plantilla).
+4. En **Choose a policy type** selecciona **Account** (no *User* ni *Zone*). Como cuenta elige **Fenlorastudiovisual@gmail.com's Account**. El `CF_ACCOUNT_ID` ya está guardado en el Worker: se tomó de `npx wrangler whoami --json`, no hay que escribirlo a mano.
+5. En **Choose a permission**, busca `Access` → **Cloudflare One / Zero Trust** → **Access: Apps and Policies** y pulsa el botón **Edit**. El contador debe quedar en `1/74`. **No marques Revoke**.
+6. Cierra el desplegable **haciendo clic con el mouse fuera** (con `Esc` sales de todo el formulario).
+7. **Token expiration**: `90 days` (anota la fecha de vencimiento en el checklist del roadmap; se debe renovar). **Client IP address filtering**: dejar vacío.
+8. **Continue to summary** → revisa que diga `Access: Apps and Policies – Edit` sobre esa cuenta → **Create Token**.
+9. En la pantalla final pulsa **Copy**. El secreto se muestra **una sola vez**. No lo pegues en el chat ni en ningún archivo del repo.
+
+Para guardarlo como secret sin imprimirlo:
+
+- **Opción A**: deja el token en el portapapeles y avisa; se sube con `wrangler secret put CF_API_TOKEN` leyendo el portapapeles, sin mostrar el valor.
+- **Opción B**: en tu terminal, dentro de `superadmin-prototype`, ejecuta `npx wrangler secret put CF_API_TOKEN` y pega el token cuando Wrangler lo pida.
+
+Verificación (solo nombres, nunca valores): `npx wrangler secret list` debe mostrar `CF_ACCOUNT_ID` y `CF_API_TOKEN`.
 
 #### Alta automática de correos en Access (preparada, inactiva)
 
@@ -115,7 +125,7 @@ Si hay que crear el token de API otra vez:
 | `CF_ACCESS_RECOVERY_POLICY_NAME` | Opcional; por defecto `Acceso negocio`. |
 | `CF_ACCESS_RECOVERY_APP_ID` / `CF_ACCESS_RECOVERY_POLICY_ID` | Opcionales; evitan buscar por nombre si hay ambigüedad. |
 
-Se guardan con `npx wrangler secret put CF_API_TOKEN` y `npx wrangler secret put CF_ACCOUNT_ID`. Las respuestas de `/api/state` incluyen `access: { enabled, attempted, added, unchanged, failed }`; si no hay token, `enabled: false` y no se hace ninguna llamada.
+`CF_ACCOUNT_ID` ya está guardado en el Worker (verificado con `wrangler secret list`); falta solo `CF_API_TOKEN`. Las respuestas de `/api/state` incluyen `access: { enabled, attempted, added, unchanged, failed }`; sin token, `enabled: false` y no se hace ninguna llamada.
 
 El cliente es **fail-closed**: solo acepta `decision=allow`, exige que la app y la policy sean únicas, añade el correo a `include` sin borrar nada y se niega si `include` ya contiene `Everyone`, *Login Methods* o *Authentication Method*. En esa policy los correos van en **Include** y **One-time PIN** debe ir en **Require**: si el PIN está en Include, las reglas se combinan con OR y cualquier persona con PIN podría entrar. Los correos anteriores **no se eliminan** automáticamente; la baja es manual en Zero Trust.
 
