@@ -99,7 +99,22 @@ cross join (values
   ('featureFlag'), ('agentDefinition'), ('toolAllowlist'), ('agentRun'),
   ('approvalGate'), ('agentTrace'),
   ('budget'), ('budgetLine'), ('cashPosition'), ('forecast'),
-  ('esgMetric'), ('esgObservation'), ('esgReport')
+  ('esgMetric'), ('esgObservation'), ('esgReport'),
+  ('apiKey'), ('webhookSubscription')
 ) as o(object_name)
 cross join (values ('read'), ('create'), ('update'), ('delete'), ('approve'), ('execute')) as a(action)
+on conflict (tenant_id, role, permission) do update set allowed = excluded.allowed;
+
+-- Fase 4: una API key se ejecuta con el rol `api_key`, que SOLO puede leer.
+-- Nunca recibe create/update/delete/post ni acceso a claves o suscripciones.
+insert into public.role_permissions (tenant_id, role, permission, allowed)
+select
+  '76fa9913-4ee3-40c4-bd43-ff300ad78d61'::uuid,
+  'api_key',
+  o.object_name || '.read',
+  true
+from (values
+  ('ledger'), ('derivedEntry'), ('esgMetric'), ('esgObservation'), ('esgReport'),
+  ('workflowInstance'), ('eventEnvelope'), ('eventDelivery'), ('integration')
+) as o(object_name)
 on conflict (tenant_id, role, permission) do update set allowed = excluded.allowed;

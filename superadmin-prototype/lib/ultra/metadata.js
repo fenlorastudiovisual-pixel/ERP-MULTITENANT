@@ -353,6 +353,26 @@ export const OBJECTS = Object.freeze({
     permissions: { viewer: ["read"], admin: ["read", "create", "update"] },
   }),
 
+  apiKey: object({
+    name: "apiKey",
+    table: "erp_api_keys",
+    label: "API key de solo lectura",
+    fields: ["id", "tenant_id", "name", "key_env", "key_prefix", "key_hint", "key_hash", "scopes", "status", "rotated_from", "expires_at", "last_used_at", "created_by"],
+    required: ["tenant_id", "name", "key_env", "key_prefix", "key_hint", "key_hash"],
+    unique: [["tenant_id", "key_hash"]],
+    permissions: { viewer: ["read"], admin: ["read", "create", "update"] },
+  }),
+
+  webhookSubscription: object({
+    name: "webhookSubscription",
+    table: "erp_webhook_subscriptions",
+    label: "Suscripción de webhook firmado",
+    fields: ["id", "tenant_id", "code", "endpoint", "event_types", "secret_ref", "status", "max_attempts", "created_by"],
+    required: ["tenant_id", "code", "endpoint", "event_types", "secret_ref"],
+    unique: [["tenant_id", "code"]],
+    permissions: { viewer: ["read"], admin: ["read", "create", "update"] },
+  }),
+
   party: object({
     name: "party",
     table: "partners",

@@ -28,6 +28,7 @@ const ULTRA_SECTIONS = [
   { id: "workflows", label: "Workflows" },
   { id: "epm", label: "EPM y caja" },
   { id: "esg", label: "ESG" },
+  { id: "integrations", label: "Integraciones" },
 ];
 
 const ORDER_STATUS = {
@@ -150,7 +151,9 @@ export default function BusinessPanel() {
     config: null, entries: [], groups: [], members: [], workflows: null,
     budgets: [], cash: [], forecasts: [], plan: null, comparison: null, consolidation: null,
     esgMetrics: [], esgObservations: [], esgReport: null, esgReports: [], esgComparison: null,
+    integrations: { keys: [], subscriptions: [], deliveries: [], status: null },
   });
+  const [integrationSecret, setIntegrationSecret] = useState("");
   const [ultraSection, setUltraSection] = useState("config");
   const [ultraForm, setUltraForm] = useState({
     sourceId: "", groupCode: "SAMJURO", date: "2026-11-30",
@@ -161,6 +164,9 @@ export default function BusinessPanel() {
     esgPeriod: "2026-11", esgFrom: "2026-10", esgTo: "2026-11",
     esgMetricCode: "gov.audit_events", esgValue: "", esgMeasuredAt: "2026-11-30",
     esgSourceRef: "", esgSourceKind: "measured",
+    intKeyName: "", intKeyEnv: "live", intKeyScopes: "finance.read", intKeyExpires: "",
+    intHookCode: "", intHookEndpoint: "", intHookEvents: "workflow.completed", intHookSecretRef: "",
+    intEventType: "workflow.completed", intEventId: "",
   });
 
   // Filtros y paginación
@@ -305,10 +311,15 @@ export default function BusinessPanel() {
       jsonRequest("/negocio/api/ultra/esg?view=observations&period=2026-11"),
       jsonRequest("/negocio/api/ultra/esg?view=report&period=2026-11"),
       jsonRequest("/negocio/api/ultra/esg?view=reports"),
+      jsonRequest("/negocio/api/ultra/integrations?view=keys"),
+      jsonRequest("/negocio/api/ultra/integrations?view=subscriptions"),
+      jsonRequest("/negocio/api/ultra/integrations?view=deliveries"),
+      jsonRequest("/negocio/api/ultra/integrations?view=status"),
     ]);
     const failed = requests.find((result) => !result.ok);
     if (failed) setError(failed.json.error || "No se pudo cargar el Ultra ERP");
-    const [ledgers, postings, groups, workflows, budgets, cash, forecasts, esgMetrics, esgObservations, esgReport, esgReports] = requests;
+    const [ledgers, postings, groups, workflows, budgets, cash, forecasts, esgMetrics, esgObservations, esgReport, esgReports,
+      intKeys, intSubscriptions, intDeliveries, intStatus] = requests;
     setUltra((prev) => ({
       ...prev,
       config: ledgers.ok ? ledgers.json : null,
@@ -323,6 +334,12 @@ export default function BusinessPanel() {
       esgObservations: esgObservations.ok ? esgObservations.json.observations || [] : [],
       esgReport: esgReport.ok ? esgReport.json.report || null : null,
       esgReports: esgReports.ok ? esgReports.json.reports || [] : [],
+      integrations: {
+        keys: intKeys.ok ? intKeys.json.keys || [] : [],
+        subscriptions: intSubscriptions.ok ? intSubscriptions.json.subscriptions || [] : [],
+        deliveries: intDeliveries.ok ? intDeliveries.json.deliveries || [] : [],
+        status: intStatus.ok ? intStatus.json.status || null : null,
+      },
     }));
     if (!failed) setError("");
   }, []);
@@ -1010,6 +1027,89 @@ export default function BusinessPanel() {
     if (!ok) return setError(json.error || "No se pudo comparar los periodos ESG");
     setUltra((prev) => ({ ...prev, esgComparison: json.comparison || null }));
     setError("");
+  }
+
+  const splitList = (value) => String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
+
+  async function createIntegrationKey() {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "key",
+      name: ultraForm.intKeyName.trim(),
+      env: ultraForm.intKeyEnv,
+      scopes: splitList(ultraForm.intKeyScopes),
+      expires_at: ultraForm.intKeyExpires ? `${ultraForm.intKeyExpires}T23:59:59Z` : undefined,
+    }, (json) => {
+      // La clave se muestra una sola vez: no se guarda ni se envía a analítica.
+      setIntegrationSecret(json.secret || "");
+      setNotice(`API key creada · ${json.key?.key_prefix || ""}`);
+      setUltraForm((prev) => ({ ...prev, intKeyName: "", intKeyExpires: "" }));
+      loadUltra();
+    });
+  }
+
+  async function rotateIntegrationKey(row) {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "rotate", id: row.id, overlapHours: 24,
+    }, (json) => {
+      setIntegrationSecret(json.secret || "");
+      setNotice(`Key rotada · anterior vigente hasta ${dateLabel(json.previous?.expires_at)}`);
+      loadUltra();
+    });
+  }
+
+  async function revokeIntegrationKey(row) {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "revoke", id: row.id,
+    }, () => {
+      setNotice("API key revocada");
+      loadUltra();
+    });
+  }
+
+  async function createWebhookSubscription() {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "subscription",
+      code: ultraForm.intHookCode.trim(),
+      endpoint: ultraForm.intHookEndpoint.trim(),
+      event_types: splitList(ultraForm.intHookEvents),
+      secret_ref: ultraForm.intHookSecretRef.trim(),
+    }, (json) => {
+      setNotice(`Suscripción ${json.subscription?.code || ""} creada`);
+      setUltraForm((prev) => ({ ...prev, intHookCode: "", intHookEndpoint: "", intHookSecretRef: "" }));
+      loadUltra();
+    });
+  }
+
+  async function disableWebhookSubscription(row) {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "disable", id: row.id,
+    }, () => {
+      setNotice("Suscripción desactivada");
+      loadUltra();
+    });
+  }
+
+  async function publishIntegrationEvent() {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "publish",
+      event_type: ultraForm.intEventType,
+      event_id: ultraForm.intEventId.trim() || undefined,
+      aggregate_type: "workflowInstance",
+      payload: { origin: "panel" },
+    }, (json) => {
+      setNotice(`Evento publicado · ${json.published?.deliveries?.length || 0} entregas`);
+      setUltraForm((prev) => ({ ...prev, intEventId: "" }));
+      loadUltra();
+    });
+  }
+
+  async function deliverIntegrationWebhooks() {
+    await mutate("/negocio/api/ultra/integrations", "POST", {
+      action: "deliver", limit: 20,
+    }, (json) => {
+      setNotice(`Entregas: ${json.result?.delivered || 0} enviadas · ${json.result?.deadLettered || 0} en dead letter`);
+      loadUltra();
+    });
   }
 
   if (view === "check") {
@@ -2144,6 +2244,110 @@ export default function BusinessPanel() {
               { key: "gaps", label: "Brechas", align: "right", render: (row) => row.payload?.gaps?.length || 0 },
               { key: "created_at", label: "Creado", render: (row) => dateLabel(row.created_at) },
             ]} rows={ultra.esgReports} empty="Aún no hay reportes guardados" />
+          </Panel>
+        </>}
+
+        {ultraSection === "integrations" && <>
+          <Panel title="Estado de integraciones" subtitle="Solo banderas de configuración; nunca se muestran secretos"
+            actions={<Btn size="xs" onClick={loadUltra}>Actualizar</Btn>}>
+            <div className="stat-grid">
+              <Stat label="OIDC / SSO" value={ultra.integrations.status?.oidcConfigured ? "Configurado" : "Desactivado"}
+                icon="◎" tone={ultra.integrations.status?.oidcConfigured ? "green" : "amber"} />
+              <Stat label="Hosts de webhook" value={ultra.integrations.status?.webhookHostsConfigured ? "Configurados" : "Sin configurar"}
+                icon="⇄" tone={ultra.integrations.status?.webhookHostsConfigured ? "green" : "amber"} />
+            </div>
+            <div className="callout" style={{ marginTop: 12 }}>
+              SSO y entregas permanecen desactivados hasta configurar el IdP, la lista de hosts y la variable de secreto en el servidor.
+              No se inventan credenciales ni endpoints.
+            </div>
+          </Panel>
+
+          {integrationSecret && <Panel title="Clave creada" subtitle="Se muestra una sola vez; cópiala ahora y guárdala en tu gestor de secretos">
+            <div className="callout" style={{ wordBreak: "break-all" }}>{integrationSecret}</div>
+            <div style={{ marginTop: 10 }}><Btn tone="primary" onClick={() => setIntegrationSecret("")}>Ya la guardé</Btn></div>
+          </Panel>}
+
+          <div className="chart-grid">
+            <Panel title="Nueva API key" subtitle="Solo lectura; el hash se guarda en la BD, la clave en claro no">
+              <Field label="Nombre"><input value={ultraForm.intKeyName} onChange={(e) => setUltraValue("intKeyName", e.target.value)} placeholder="integraciones-contabilidad" /></Field>
+              <div className="two-col" style={{ marginTop: 10 }}>
+                <Field label="Entorno">
+                  <select value={ultraForm.intKeyEnv} onChange={(e) => setUltraValue("intKeyEnv", e.target.value)}>
+                    <option value="live">live</option>
+                    <option value="test">test</option>
+                  </select>
+                </Field>
+                <Field label="Vencimiento" hint="Opcional, máximo un año"><input type="date" value={ultraForm.intKeyExpires} onChange={(e) => setUltraValue("intKeyExpires", e.target.value)} /></Field>
+              </div>
+              <Field label="Scopes" hint="finance.read, esg.read, workflow.read, integration.read">
+                <input value={ultraForm.intKeyScopes} onChange={(e) => setUltraValue("intKeyScopes", e.target.value)} />
+              </Field>
+              <div style={{ marginTop: 12 }}>
+                <Btn tone="primary" disabled={busy || !ultraForm.intKeyName.trim()} onClick={createIntegrationKey}>Crear API key</Btn>
+              </div>
+            </Panel>
+
+            <Panel title="API keys" subtitle="Rotación con solape; revocar nunca elimina la fila" bodyClass="tight">
+              <Table compact columns={[
+                { key: "name", label: "Nombre" },
+                { key: "key_hint", label: "Clave", render: (row) => <code>{row.key_hint}</code> },
+                { key: "scopes", label: "Scopes", render: (row) => (row.scopes || []).join?.(" · ") || String(row.scopes || "") },
+                { key: "status", label: "Estado", render: (row) => <Tag tone={row.status === "active" ? "green" : "slate"}>{row.status}</Tag> },
+                { key: "actions", label: "Acciones", render: (row) => <div style={{ display: "flex", gap: 6 }}>
+                  <Btn size="xs" disabled={busy || row.status !== "active"} onClick={() => rotateIntegrationKey(row)}>Rotar</Btn>
+                  <Btn size="xs" disabled={busy || row.status === "revoked"} onClick={() => revokeIntegrationKey(row)}>Revocar</Btn>
+                </div> },
+              ]} rows={ultra.integrations.keys} empty="Aún no hay API keys creadas" />
+            </Panel>
+          </div>
+
+          <div className="chart-grid">
+            <Panel title="Nueva suscripción de webhook" subtitle="HTTPS, host allowlisted y secret_ref: nombre de variable, nunca su valor">
+              <Field label="Código"><input value={ultraForm.intHookCode} onChange={(e) => setUltraValue("intHookCode", e.target.value)} placeholder="ERP-HOOK" /></Field>
+              <Field label="Endpoint"><input value={ultraForm.intHookEndpoint} onChange={(e) => setUltraValue("intHookEndpoint", e.target.value)} placeholder="https://hooks.example.com/erp" /></Field>
+              <div className="two-col" style={{ marginTop: 10 }}>
+                <Field label="Eventos" hint="Separados por coma"><input value={ultraForm.intHookEvents} onChange={(e) => setUltraValue("intHookEvents", e.target.value)} /></Field>
+                <Field label="secret_ref"><input value={ultraForm.intHookSecretRef} onChange={(e) => setUltraValue("intHookSecretRef", e.target.value)} placeholder="ERP_WEBHOOK_SECRET" /></Field>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <Btn tone="primary" disabled={busy || !ultraForm.intHookCode.trim() || !ultraForm.intHookEndpoint.trim()} onClick={createWebhookSubscription}>Crear suscripción</Btn>
+              </div>
+            </Panel>
+
+            <Panel title="Suscripciones" subtitle="Cada entrega se firma HMAC-SHA256 con tolerancia anti-replay" bodyClass="tight">
+              <Table compact columns={[
+                { key: "code", label: "Código" },
+                { key: "endpoint", label: "Endpoint" },
+                { key: "event_types", label: "Eventos", render: (row) => (row.event_types || []).join?.(" · ") || String(row.event_types || "") },
+                { key: "secret_ref", label: "Secreto" },
+                { key: "status", label: "Estado", render: (row) => <Tag tone={row.status === "active" ? "green" : "slate"}>{row.status}</Tag> },
+                { key: "actions", label: "Acciones", render: (row) => <Btn size="xs" disabled={busy || row.status !== "active"} onClick={() => disableWebhookSubscription(row)}>Desactivar</Btn> },
+              ]} rows={ultra.integrations.subscriptions} empty="Aún no hay suscripciones" />
+            </Panel>
+          </div>
+
+          <Panel title="Eventos y entregas" subtitle="Publicación idempotente y reintentos acotados con dead letter">
+            <div className="three-col">
+              <Field label="Tipo de evento">
+                <select value={ultraForm.intEventType} onChange={(e) => setUltraValue("intEventType", e.target.value)}>
+                  {["agent.executed", "workflow.started", "workflow.transitioned", "workflow.completed"].map((type) => (
+                    <option key={type} value={type}>{type}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="event_id" hint="Opcional; se genera si se deja vacío"><input value={ultraForm.intEventId} onChange={(e) => setUltraValue("intEventId", e.target.value)} placeholder="UUID" /></Field>
+              <Field label="Acción"><Btn tone="primary" disabled={busy} onClick={publishIntegrationEvent}>Publicar</Btn></Field>
+            </div>
+            <div style={{ marginTop: 10 }}><Btn disabled={busy} onClick={deliverIntegrationWebhooks}>Procesar entregas pendientes</Btn></div>
+            <div style={{ marginTop: 10 }}>
+              <Table compact columns={[
+                { key: "event_type", label: "Evento" },
+                { key: "endpoint", label: "Endpoint" },
+                { key: "status", label: "Estado", render: (row) => <Tag tone={row.status === "delivered" ? "green" : row.status === "failed" ? "red" : "amber"}>{row.status}</Tag> },
+                { key: "attempts", label: "Intentos", align: "right" },
+                { key: "delivered_at", label: "Entregado", render: (row) => dateLabel(row.delivered_at) },
+              ]} rows={ultra.integrations.deliveries} empty="Aún no hay entregas" />
+            </div>
           </Panel>
         </>}
       </>}

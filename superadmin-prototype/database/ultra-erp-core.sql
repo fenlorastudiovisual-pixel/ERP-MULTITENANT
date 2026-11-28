@@ -54,9 +54,53 @@ create table if not exists public.erp_policies (
   primary key (tenant_id, object_type, action, role)
 );
 
--- Evaluador central. role_permissions es la tabla existente del proyecto;
--- erp_policies añade dominios ABAC. Por ahora el dominio debe estar vacío;
--- la evaluación contextual se añadirá en la Fase 4.
+-- Evaluador contextual ABAC (Fase 4). Solo se admiten dos claves de dominio;
+-- cualquier clave desconocida o contexto ausente DENIEGA (fail-closed). Sin
+-- app.request_ip, una política con ip_cidrs nunca concede permiso.
+create or replace function public.erp_policy_domain_matches(p_domain jsonb)
+returns boolean
+language plpgsql
+stable
+as $$
+declare
+  v_key text;
+  v_ip text;
+  v_matched boolean;
+begin
+  if p_domain is null or p_domain = '{}'::jsonb then return true; end if;
+
+  for v_key in select jsonb_object_keys(p_domain) loop
+    if v_key not in ('ip_cidrs', 'hours_utc') then return false; end if;
+  end loop;
+
+  if p_domain ? 'ip_cidrs' then
+    v_ip := nullif(current_setting('app.request_ip', true), '');
+    if v_ip is null then return false; end if;
+    begin
+      select bool_or(v_ip::inet <<= c.v_cidr::inet) into v_matched
+      from jsonb_array_elements_text(p_domain -> 'ip_cidrs') as c(v_cidr);
+    exception when others then return false;
+    end;
+    if coalesce(v_matched, false) = false then return false; end if;
+  end if;
+
+  if p_domain ? 'hours_utc' then
+    begin
+      select bool_or(
+        extract(hour from (now() at time zone 'UTC'))::int between (e ->> 'from')::int and (e ->> 'to')::int
+      ) into v_matched
+      from jsonb_array_elements(p_domain -> 'hours_utc') as e;
+    exception when others then return false;
+    end;
+    if coalesce(v_matched, false) = false then return false; end if;
+  end if;
+
+  return true;
+end;
+$$;
+
+-- Evaluador central. role_permissions es RBAC; erp_policies añade dominios
+-- ABAC evaluados por erp_policy_domain_matches().
 create or replace function public.erp_has_permission(p_object text, p_action text)
 returns boolean
 language sql
@@ -79,7 +123,7 @@ as $$
           and p.action = p_action
           and p.role = coalesce(nullif(current_setting('app.user_role', true), ''), 'viewer')
           and p.enabled
-          and (p.domain is null or p.domain = '{}'::jsonb)
+          and public.erp_policy_domain_matches(p.domain)
       );
 $$;
 
@@ -641,6 +685,54 @@ create table if not exists public.erp_esg_reports (
 create index if not exists erp_esg_observations_period_idx
   on public.erp_esg_observations (tenant_id, period, measured_at desc);
 
+-- ── Integraciones (Fase 4) ───────────────────────────────────────────────────
+-- API keys de solo lectura: la clave en texto plano NUNCA se persiste. Solo se
+-- guarda prefix, hint y un HMAC con pepper del servidor.
+create table if not exists public.erp_api_keys (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  name text not null check (btrim(name) <> ''),
+  key_env text not null check (key_env in ('live','test')),
+  key_prefix text not null,
+  key_hint text not null,
+  key_hash text not null,
+  scopes jsonb not null default '[]'::jsonb,
+  status text not null default 'active' check (status in ('active','rotated','revoked')),
+  rotated_from uuid,
+  expires_at timestamptz,
+  last_used_at timestamptz,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (tenant_id, id),
+  unique (tenant_id, key_hash),
+  foreign key (tenant_id, rotated_from)
+    references public.erp_api_keys (tenant_id, id) on delete set null,
+  constraint erp_api_keys_scopes_array check (jsonb_typeof(scopes) = 'array')
+);
+
+create index if not exists erp_api_keys_prefix_idx
+  on public.erp_api_keys (tenant_id, key_prefix, status);
+
+-- secret_ref es el NOMBRE de una variable de entorno, jamás su valor. El host
+-- permitido se valida también en la aplicación antes de cualquier fetch.
+create table if not exists public.erp_webhook_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  code text not null check (btrim(code) <> ''),
+  endpoint text not null check (btrim(endpoint) <> ''),
+  event_types jsonb not null default '[]'::jsonb,
+  secret_ref text not null check (btrim(secret_ref) <> ''),
+  status text not null default 'active' check (status in ('active','disabled')),
+  max_attempts integer not null default 3 check (max_attempts between 1 and 10),
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (tenant_id, code),
+  unique (tenant_id, id),
+  constraint erp_webhook_subscriptions_events_array check (jsonb_typeof(event_types) = 'array')
+);
+
 -- ── Auditoría inmutable con hash-chain ───────────────────────────────────────
 create sequence if not exists public.erp_audit_events_seq;
 
@@ -747,6 +839,14 @@ drop trigger if exists erp_esg_reports_touch on public.erp_esg_reports;
 create trigger erp_esg_reports_touch before update on public.erp_esg_reports
   for each row execute function public.touch_updated_at();
 
+drop trigger if exists erp_api_keys_touch on public.erp_api_keys;
+create trigger erp_api_keys_touch before update on public.erp_api_keys
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists erp_webhook_subscriptions_touch on public.erp_webhook_subscriptions;
+create trigger erp_webhook_subscriptions_touch before update on public.erp_webhook_subscriptions
+  for each row execute function public.touch_updated_at();
+
 -- ── RLS ──────────────────────────────────────────────────────────────────────
 -- erp_policies y tablas de control usan solo aislamiento por tenant para
 -- evitar recursión en erp_has_permission().
@@ -813,7 +913,9 @@ begin
       ('public.erp_forecasts', 'forecast'),
       ('public.erp_esg_metrics', 'esgMetric'),
       ('public.erp_esg_observations', 'esgObservation'),
-      ('public.erp_esg_reports', 'esgReport')
+      ('public.erp_esg_reports', 'esgReport'),
+      ('public.erp_api_keys', 'apiKey'),
+      ('public.erp_webhook_subscriptions', 'webhookSubscription')
     ) as t(table_name, object_name)
   loop
     execute format('alter table %s enable row level security', item.table_name);

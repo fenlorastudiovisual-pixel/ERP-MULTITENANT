@@ -2,7 +2,7 @@
 
 Este documento materializa la combinación decidida tras revisar ERPNext/Frappe, Huly, NocoBase e IDurar, contrastada con el benchmark 2026 de ERPs enterprise (SAP, Oracle Fusion, NetSuite, Dynamics 365, Workday, Infor, IFS).
 
-**Estado actual: P0 + Fase 2 + Fase 3A (EPM) + Fase 3B (ESG) aplicados y verificados en la BD del ERP.** `npm test` → 80/80 pruebas en verde; `npm run build` → correcto (6 rutas `/negocio/api/ultra/*`). Se aplicaron `ultra-erp-core.sql` (100 sentencias en una transacción; 29 tablas base + 4 de EPM + 3 de ESG) y `seed-ultra-config.sql` (1 entidad, 2 libros, 4 reglas, 1 grupo, 1 miembro, 3 métricas `gov.*` y permisos RLS ampliados a los objetos EPM/ESG). Worker desplegado en la versión `ea61fcde-f2d8-4af0-957a-bd1273915c05`, con UI mínima del Ultra ERP incluida la pestaña ESG. La BD de **Samjuro no se tocó**.
+**Estado actual: P0 + Fase 2 + Fase 3A (EPM) + Fase 3B (ESG) + Fase 4 (integraciones) aplicados y verificados en la BD del ERP.** `npm test` → 102/102 pruebas en verde; `npm run build` → correcto (8 rutas `/negocio/api/ultra/*` y 2 rutas `/negocio/api/sso/*`). Se aplicaron `ultra-erp-core.sql` (108 sentencias en una transacción: 29 tablas base + 4 de EPM + 3 de ESG + 2 de integraciones, ABAC contextual y nuevos objetos de metadatos) y `seed-ultra-config.sql` (1 entidad, 2 libros, 4 reglas, 1 grupo, 1 miembro, 3 métricas `gov.*`, permisos `apiKey`/`webhookSubscription` y rol `api_key` de solo lectura). Worker desplegado en la versión `cdbd371f-0647-45a7-8ea4-f3dcb287654e`, con UI mínima del Ultra ERP incluidas las pestañas ESG e Integraciones. La BD de **Samjuro no se tocó**.
 
 ## Principios arquitectónicos (ADR)
 
@@ -15,6 +15,7 @@ Este documento materializa la combinación decidida tras revisar ERPNext/Frappe,
 - **ADR-007 — Auditoría append-only con hash-chain.** `erp_audit_events` encadena `hash_prev → hash` por tenant y rechaza `UPDATE`/`DELETE` por trigger. Es la condición no negociable para holdings.
 - **ADR-008 — Agentes gobernados.** El agente propone; solo puede ejecutar si está en la allowlist y, cuando aplica, tras aprobación humana. Toda llamada queda trazada.
 - **ADR-009 — ESG sin estimaciones.** Toda observación exige `source_ref` y `measured_at`; las derivadas citan `public.…`; todo factor de emisión exige `factor_source_ref`. Solo la dimensión ambiental se convierte a kgCO2e y las brechas se publican, nunca se rellenan.
+- **ADR-010 — Integraciones sin secretos persistentes.** Las API keys se guardan solo como `key_prefix`, `key_hint` y HMAC derivado de `SUPERADMIN_KEY`; se muestran en claro una sola vez. Los webhooks exigen HTTPS, host exacto en `INTEGRATION_ALLOWED_HOSTS`, secreto leído desde una variable cuyo nombre se guarda en `secret_ref` y firma `t=<unix>,v1=<hex>` con ventana de 300 s. SSO usa OIDC/PKCE con JWKS, no auto-provisiona y respeta MFA. El ABAC contextual es fail-closed: dominio desconocido o sin contexto niega. SAML queda diferido hasta existir un IdP real.
 
 ## Qué se entrega en P0
 
@@ -224,8 +225,42 @@ Durante la validación se corrigieron tres defectos del primer borrador: `scope`
 
 ### Qué sigue y qué falta en Fase 3B
 
-- **Sigue:** Fase 4 (integraciones con webhooks firmados, SSO y API keys con rotación) y recorrer la UI ESG con una sesión real de `owner`.
+- **Sigue:** recorrer la UI ESG con una sesión real de `owner` y revisar la nueva pestaña Integraciones.
 - **Falta:** fuentes verificables para métricas ambientales y sociales, factores de emisión con referencia y entidades FX reales para extender ESG/consolidación al holding. No se inventan.
+
+## Fase 4 — Integraciones (aplicada)
+
+### Qué se construyó
+
+- `lib/ultra/integrations.js`: firma HMAC-SHA256 con anti-replay (300 s), validación de endpoint HTTPS/host exacto sin credenciales, `secret_ref` como nombre de variable, generación/hash de API keys, rotación y validación de scopes, PKCE S256 y validación estricta de claims OIDC.
+- `lib/ultra/integrations-service.js`: persistencia con `runner` inyectable; claves `erp_live_…`/`erp_test_…` con rotación y solape 1–168 h, revocación sin `DELETE`, suscripciones, publicación idempotente de eventos allowlisted, entregas con reintentos acotados y dead letters. Los errores redactan claves y secretos.
+- `lib/ultra/api-key-auth.js` y `lib/ultra/feed/route.js`: `Authorization: Bearer` con rol RLS `api_key`, de solo lectura. El tenant nunca se toma del body ni de la URL.
+- `lib/sso.js` y rutas `/negocio/api/sso/start|callback`: estado anti-CSRF firmado en cookie, canje con PKCE, JWKS remoto, correo verificado, MFA por contraseña+TOTP y emisión de la cookie local habitual. Sin auto-provisión de usuarios ni tenants.
+- `database/ultra-erp-core.sql`: `erp_api_keys`, `erp_webhook_subscriptions`, triggers `updated_at`, `erp_policy_domain_matches()` y RLS forzado incluido en el bucle de dominio.
+- `database/seed-ultra-config.sql`: permisos `apiKey`/`webhookSubscription` para `owner`/`admin`/`accounting` y rol `api_key` solo con `*.read`. No se siembran claves ni suscripciones.
+
+### Endpoints
+
+| Ruta | Método | Acceso | Función |
+|---|---|---|---|
+| `/negocio/api/ultra/integrations?view=keys\|subscriptions\|deliveries\|status` | GET | sesión + `finance.view` | Listar claves (sin hash), suscripciones, entregas y banderas de configuración. |
+| `/negocio/api/ultra/integrations` | POST | sesión + `journal.post` | `key`, `rotate`, `revoke`, `subscription`, `disable`, `publish`, `deliver`. |
+| `/negocio/api/ultra/feed?view=balances\|esg\|workflows\|deliveries` | GET | API Bearer + scope | Feed de solo lectura con rol RLS `api_key`. |
+| `/negocio/api/sso/start` | GET | público | Inicia OIDC/PKCE; si falta configuración, redirige a `?error=sso_no_configurado`. |
+| `/negocio/api/sso/callback` | GET | state firmado | Valida JWKS/claims, vincula identidad existente y emite sesión local. |
+
+### Validación real
+
+- `npm test` → **102/102**; `npm run build` → correcto; deploy `cdbd371f-0647-45a7-8ea4-f3dcb287654e`.
+- `node database/verify-esg-target.mjs`: ERP confirmado (`tenants`/`role_permissions` sí; `pedidos`/`vendedoras` no).
+- `node database/migrate-ultra-core.mjs --confirm=ULTRA-CORE` → 108 sentencias en una transacción; `node database/apply-ultra-seed.mjs --confirm=ULTRA-SEED` → mismos conteos al repetirlo (idempotente).
+- `node database/verify-integrations.mjs` → 10/10 comprobaciones: destino ERP, 5 tablas con `rls=true,forced=true`, grants de `erp_app`, 0 claves/0 suscripciones sembradas, 36 permisos de integración para `owner`/`admin`/`accounting`, rol `api_key` sin permisos de escritura ni acceso a secretos, ABAC fail-closed, visibilidad de solo lectura y policy de `webhookSubscription.create`.
+- Producción: `/negocio` → 200 en ambos dominios; `/negocio/api/ultra/integrations` y `/…/feed` → 401 sin credenciales; SSO sin configuración → 307 a `error=sso_no_configurado`.
+
+### Qué sigue y qué falta en Fase 4
+
+- **Sigue:** recorrer la UI de Integraciones con una sesión real de `owner` y emitir la primera clave de prueba cuando exista un consumidor real.
+- **Falta:** `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_CLIENT_ID`, `OIDC_JWKS_URL`, `OIDC_AUTHORIZATION_ENDPOINT`, `OIDC_TOKEN_ENDPOINT` y `OIDC_REDIRECT_URI`; hosts reales en `INTEGRATION_ALLOWED_HOSTS`; y la variable de secreto referenciada por `secret_ref`. Sin eso, SSO y webhooks permanecen desactivados por diseño. SAML sigue diferido.
 
 ## Fases siguientes
 
@@ -233,12 +268,12 @@ Durante la validación se corrigieron tres defectos del primer borrador: `scope`
 2. ~~**Fase 2 — API de contabilidad derivada.**~~ Aplicada y verificada en BD real.
 3. ~~**Fase 3A — EPM y tesorería.**~~ Aplicada y verificada en BD real.
 4. ~~**Fase 3B — ESG trazable.**~~ Aplicada y verificada en BD real.
-5. **Fase 4 — Integraciones.** Webhooks firmados, OAuth2/OIDC/SAML, conectores y API keys con rotación.
+5. ~~**Fase 4 — Integraciones.**~~ Aplicada y verificada en BD real: webhooks firmados, OIDC/PKCE y API keys con rotación. **Falta** configuración real del IdP, hosts y secreto de webhook; SAML diferido.
 6. ~~**Fase 5 — UI mínima del Ultra ERP.**~~ Pestaña `Ultra ERP` desplegada con seis subsecciones. **Falta** PWA/offline, vistas guardadas en URL y comandos contextuales avanzados.
 
 ## UI mínima del Ultra ERP
 
-La pestaña **Ultra ERP** de `app/negocio/page.js` consume las seis APIs con la sesión del panel y usa los mismos componentes (`Panel`, `Stat`, `Table`, `Field`, `Tabs`) que el resto del ERP:
+La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesión del panel y usa los mismos componentes (`Panel`, `Stat`, `Table`, `Field`, `Tabs`) que el resto del ERP:
 
 | Subsección | Qué permite |
 |---|---|
@@ -248,15 +283,19 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las seis APIs con la 
 | Workflows | Ver definiciones allowlisted, iniciar un cierre idempotente y avanzar con eventos permitidos. |
 | EPM y caja | Guardar presupuestos, comparar contra el libro `group`, registrar caja y calcular previsiones. |
 | ESG | Derivar gobernanza real, definir observaciones con fuente obligatoria, generar reportes con brechas y comparar periodos. |
+| Integraciones | Ver estado de configuración, crear/rotar/revocar API keys, gestionar suscripciones, publicar eventos y procesar entregas. La clave se muestra una sola vez y nunca se persiste en claro. |
 
-`npm test` → 80/80; `npm run build` → correcto; Worker en versión `ea61fcde-f2d8-4af0-957a-bd1273915c05`.
+`npm test` → 102/102; `npm run build` → correcto; Worker en versión `cdbd371f-0647-45a7-8ea4-f3dcb287654e`.
 
 ## Lo que NO se hizo todavía
 
 - No se modificó `SAMJURO`: la verificación previa confirmó que `DATABASE_URL` apunta al ERP (`tenants`/`role_permissions` sí; `pedidos`/`vendedoras` no).
 - Sí se aplicó DDL aditivo a la BD del ERP, con confirmación explícita y en una transacción.
 - No se tocó `pedidos`, `pedido_items`, `vendedoras`, `panel_acceso`, `auth.users` ni secretos.
-- Worker desplegado después de la validación EPM, la UI y ESG: versión `ea61fcde-f2d8-4af0-957a-bd1273915c05` (anteriores: `c798a156-…`, `16577602-…`, `f06ee300-…`). Las seis rutas `/negocio/api/ultra/*` existen en producción y responden `401` sin sesión en ambos dominios; `/negocio` responde `200`.
+- Worker desplegado después de la validación EPM, ESG e integraciones: versión `cdbd371f-0647-45a7-8ea4-f3dcb287654e` (anteriores: `ea61fcde-…`, `c798a156-…`, `16577602-…`, `f06ee300-…`). Las ocho rutas `/negocio/api/ultra/*` responden `401` sin credenciales en ambos dominios; `/negocio` responde `200`.
 - La UI solo muestra y escribe dentro del tenant de la sesión: no hay selector de tenant del Ultra ERP ni formularios de tasas FX.
 - No se probó consolidación multi-entidad ni FX real: faltan entidades y fuente de tasas; no se inventan.
 - No se sembraron observaciones ambientales, sociales ni factores de emisión: no hay fuente verificable en el piloto.
+- No se crearon API keys ni suscripciones de webhook reales: no hay consumidor ni endpoint verificable. La verificación confirma 0/0 filas.
+- No se configuró OIDC ni se generó ninguna clave con una sesión real de `owner`: falta el IdP y una credencial de prueba. SSO y entregas quedan desactivados por diseño (default deny).
+- No se implementó SAML ni se inventó metadata o certificado de un proveedor.
