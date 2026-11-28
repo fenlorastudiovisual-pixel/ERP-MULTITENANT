@@ -105,6 +105,8 @@ export async function PUT(request) {
         paths: paths.results.map((result) => ({
           target: result.target, ok: result.ok, changed: result.changed === true,
           reason: result.reason, paths: result.paths || null,
+          pathsSource: result.pathsSource || null,
+          pathsObserved: result.pathsObserved || null,
         })),
       };
     } catch {

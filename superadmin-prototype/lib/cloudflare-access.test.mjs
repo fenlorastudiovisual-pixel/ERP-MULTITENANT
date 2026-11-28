@@ -261,6 +261,27 @@ test("syncBusinessAppPaths es idempotente", async () => {
   assert.equal(calls.filter((call) => call.method === "PUT").length, 2);
 });
 
+test("syncBusinessAppPaths usa los paths del listado si el detalle los omite", async () => {
+  const base = fakeCloudflare({ apps: [structuredClone(APP), structuredClone(PANEL)] });
+  const fetchImpl = async (url, options = {}) => {
+    const response = await base.fetchImpl(url, options);
+    const pathname = new URL(url).pathname;
+    if (/\/access\/apps\/[^/]+$/.test(pathname) && (options.method || "GET") === "GET") {
+      const json = await response.json();
+      return {
+        ...response,
+        json: async () => ({ ...json, result: { ...json.result, paths: [] } }),
+      };
+    }
+    return response;
+  };
+  const summary = await syncBusinessAppPaths({ client: clientFor(fetchImpl) });
+  assert.equal(summary.failed, 0);
+  assert.equal(summary.added, 2);
+  assert.ok(summary.results.every((result) => result.pathsSource === "listado"));
+  assert.deepEqual(base.apps.find((app) => app.id === "app-2").paths, ["negocio*", "samjuro*"]);
+});
+
 test("fail-closed: app de panel ambigua no se modifica", async () => {
   const { fetchImpl, calls } = fakeCloudflare({
     apps: [structuredClone(APP), structuredClone(PANEL), { ...structuredClone(PANEL), id: "app-3" }],

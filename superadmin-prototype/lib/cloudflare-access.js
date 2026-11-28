@@ -47,6 +47,16 @@ const APP_FIELDS = [
 const norm = (value) => String(value ?? "").trim().toLowerCase();
 const normAppName = (value) => norm(value).replace(/[—–−]/g, "-").replace(/\s+/g, " ");
 
+// Cloudflare devuelve `paths` como strings en el listado, pero el GET detallado
+// puede omitirlo. Se aceptan también entradas { path } por robustez.
+function normalizeAppPaths(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item : item?.path || item?.value || ""))
+    .filter(Boolean)
+    .map(String);
+}
+
 export function normalizeEmail(value) {
   const email = norm(value);
   return EMAIL_PATTERN.test(email) ? email : null;
@@ -149,23 +159,26 @@ export function createCloudflareAccessClient({
     return body;
   }
 
-  function appBody(app) {
+  function appBody(app, finalPaths = null) {
     if (!app?.name || !app?.domain || !app?.type) {
       throw new Error("Access application incompleta; no se actualiza");
     }
     const body = {};
     for (const field of APP_FIELDS) {
+      if (field === "paths") continue;
       if (Object.prototype.hasOwnProperty.call(app, field)) body[field] = app[field];
     }
+    const paths = finalPaths === null ? normalizeAppPaths(app.paths) : normalizeAppPaths(finalPaths);
+    if (paths.length === 0) {
+      throw new Error("Access application sin paths; no se actualiza");
+    }
+    body.paths = paths;
     const policyIds = Array.isArray(app.policy_ids)
       ? app.policy_ids
       : Array.isArray(app.policies)
         ? app.policies.map((item) => item?.id).filter(Boolean)
         : null;
     if (policyIds) body.policy_ids = policyIds;
-    if (!Array.isArray(body.paths) || body.paths.length === 0) {
-      throw new Error("Access application sin paths; no se actualiza");
-    }
     return body;
   }
 
@@ -232,19 +245,33 @@ export function createCloudflareAccessClient({
           if (found) break;
         }
         if (!found?.id) return { ok: false, reason: "app_no_encontrada_o_ambigua" };
-        const app = await request(`/accounts/${accountId}/access/apps/${found.id}`);
-        const current = Array.isArray(app?.paths) ? app.paths.map(String) : [];
+        const detail = await request(`/accounts/${accountId}/access/apps/${found.id}`);
+        const detailPaths = normalizeAppPaths(detail?.paths);
+        const listPaths = normalizeAppPaths(found?.paths);
+        const current = detailPaths.length > 0 ? detailPaths : listPaths;
+        if (current.length === 0) {
+          return {
+            ok: false, reason: "sin_paths_en_app",
+            detail: "ni el detalle ni el listado devuelven paths; no se modifica la app",
+            pathsObserved: { detail: detail?.paths ?? null, list: found?.paths ?? null },
+          };
+        }
         const next = [...current];
         for (const path of wanted) {
           if (!next.some((item) => norm(item) === norm(path))) next.push(path);
         }
         if (next.length === current.length) {
-          return { ok: true, changed: false, reason: "ya_presente", paths: next };
+          return {
+            ok: true, changed: false, reason: "ya_presente", paths: next,
+            pathsSource: detailPaths.length > 0 ? "detalle" : "listado",
+          };
         }
-        const body = appBody(app);
-        body.paths = next;
-        await request(`/accounts/${accountId}/access/apps/${app.id}`, { method: "PUT", body });
-        return { ok: true, changed: true, paths: next };
+        const body = appBody({ ...detail, paths: current }, next);
+        await request(`/accounts/${accountId}/access/apps/${found.id}`, { method: "PUT", body });
+        return {
+          ok: true, changed: true, paths: next,
+          pathsSource: detailPaths.length > 0 ? "detalle" : "listado",
+        };
       } catch (error) {
         return { ok: false, reason: "error_api", detail: String(error?.message || error) };
       }
