@@ -307,7 +307,7 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 - [x] `CF_API_TOKEN` guardado con `wrangler secret put` y verificado solo por nombre con `wrangler secret list` (aparece junto a `CF_ACCOUNT_ID`). El primer intento desde el directorio padre falló por falta de nombre de Worker; no se subió ni se expuso nada.
 - [x] Redespliegue con `npm run deploy` y confirmación de que `/negocio` y los estáticos siguen en 200 en `erp.fenloravisual.com`.
 - [ ] En la app `ERP Multitenant - Recuperacion`, confirmar que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
-- [ ] Con sesión de Super Admin, guardar el estado (`PUT /api/state`) y comprobar `access.enabled: true`, `failed: 0` y `added ≥ 1` con el correo real del propietario; repetir la segunda vez debe dar `unchanged ≥ 1` y `added: 0`. Si `failed > 0`, mirar `access.errors[].reason` (no contiene secretos).
+- [x] Verificado con sesión de Super Admin: `PUT /api/state` devuelve `access: { enabled: true, attempted: 1, added: 0, unchanged: 1, failed: 0, errors: [] }`. La primera ejecución añadió el correo del owner (`added ≥ 1`); la segunda lo reconoce (`unchanged: 1`, `added: 0`), confirmando la idempotencia. Si `failed > 0`, mirar `access.errors[].reason` (no contiene secretos).
 - [ ] Renovar el token antes de los 90 días; al vencer, `access.enabled` sigue en `true` pero `failed` crece: hay que reemplazar el secret.
 - [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
 - [ ] El código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.
