@@ -307,7 +307,7 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 - [ ] Guardar `CF_API_TOKEN` con `wrangler secret put` y verificar solo los nombres con `wrangler secret list`.
 - [ ] Volver a desplegar (`npm run deploy`) y confirmar que `/negocio` sigue en 200 y los estáticos en 200.
 - [ ] En la app `ERP Multitenant - Recuperacion`, confirmar que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
-- [ ] Con sesión de Super Admin, guardar el estado (`PUT /api/state`) y comprobar `access.enabled: true`, `failed: 0` y `added ≥ 1` con el correo real del propietario; repetir la segunda vez debe dar `unchanged ≥ 1` y `added: 0`.
+- [ ] Con sesión de Super Admin, guardar el estado (`PUT /api/state`) y comprobar `access.enabled: true`, `failed: 0` y `added ≥ 1` con el correo real del propietario; repetir la segunda vez debe dar `unchanged ≥ 1` y `added: 0`. Si `failed > 0`, mirar `access.errors[].reason` (no contiene secretos).
 - [ ] Renovar el token antes de los 90 días; al vencer, `access.enabled` sigue en `true` pero `failed` crece: hay que reemplazar el secret.
 - [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
 - [ ] El código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.

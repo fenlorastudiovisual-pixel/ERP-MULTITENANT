@@ -84,6 +84,11 @@ export async function PUT(request) {
       access = {
         enabled: summary.enabled, attempted: summary.attempted, added: summary.added,
         unchanged: summary.unchanged, failed: summary.failed,
+        errors: summary.results
+          .filter((result) => result.ok === false)
+          .map((result) => ({
+            email: result.email || null, reason: result.reason, detail: result.detail || null,
+          })),
       };
     } catch {
       // fail-safe: se reporta desactivado, pero el estado ya quedó guardado.

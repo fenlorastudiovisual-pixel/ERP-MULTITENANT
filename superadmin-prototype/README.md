@@ -125,7 +125,7 @@ Verificación (solo nombres, nunca valores): `npx wrangler secret list` debe mos
 | `CF_ACCESS_RECOVERY_POLICY_NAME` | Opcional; por defecto `Acceso negocio`. |
 | `CF_ACCESS_RECOVERY_APP_ID` / `CF_ACCESS_RECOVERY_POLICY_ID` | Opcionales; evitan buscar por nombre si hay ambigüedad. |
 
-`CF_ACCOUNT_ID` ya está guardado en el Worker (verificado con `wrangler secret list`); falta solo `CF_API_TOKEN`. Las respuestas de `/api/state` incluyen `access: { enabled, attempted, added, unchanged, failed }`; sin token, `enabled: false` y no se hace ninguna llamada.
+`CF_ACCOUNT_ID` ya está guardado en el Worker (verificado con `wrangler secret list`); falta solo `CF_API_TOKEN`. Las respuestas de `/api/state` incluyen `access: { enabled, attempted, added, unchanged, failed, errors }`; `errors` trae `reason` y `detail` por correo que falló, sin secretos. Sin token, `enabled: false` y no se hace ninguna llamada.
 
 El cliente es **fail-closed**: solo acepta `decision=allow`, exige que la app y la policy sean únicas, añade el correo a `include` sin borrar nada y se niega si `include` ya contiene `Everyone`, *Login Methods* o *Authentication Method*. En esa policy los correos van en **Include** y **One-time PIN** debe ir en **Require**: si el PIN está en Include, las reglas se combinan con OR y cualquier persona con PIN podría entrar. Los correos anteriores **no se eliminan** automáticamente; la baja es manual en Zero Trust.
 
