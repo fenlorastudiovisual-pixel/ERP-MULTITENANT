@@ -6,6 +6,8 @@ import {
 } from "../../components/ui";
 import PasswordInput from "../components/PasswordInput";
 
+const PANEL_PATH = "/samjuro";
+
 const TABS = [
   { id: "resumen", label: "Resumen" },
   { id: "productos", label: "Productos" },
@@ -1121,12 +1123,12 @@ export default function BusinessPanel() {
 
   if (view === "check") {
     return <div className="auth-screen"><div className="auth-card"><span className="brand-mark">E</span>
-      <h1>Cargando tu negocio…</h1><p className="auth-subtitle">Verificando tu sesión.</p></div></div>;
+      <h1>Cargando Samjuro…</h1><p className="auth-subtitle">Verificando tu sesión.</p></div></div>;
   }
 
   if (view === "error") {
     return <div className="auth-screen"><div className="auth-card"><span className="brand-mark">E</span>
-      <h1>Panel del negocio</h1><p className="auth-subtitle">ERP Multitenant</p>
+      <h1>Panel Samjuro</h1><p className="auth-subtitle">ERP Samjuro</p>
       <p className="auth-access-note">{error}</p>
       <button className="btn btn-primary" onClick={() => { setError(""); setView("login"); }}>Ir a iniciar sesión</button>
     </div></div>;
@@ -1136,8 +1138,8 @@ export default function BusinessPanel() {
     return (
       <div className="auth-screen"><div className="auth-card">
         <span className="brand-mark">E</span>
-        <h1>Panel del negocio</h1>
-        <p className="auth-subtitle">Entra con el correo y la contraseña de tu negocio.</p>
+        <h1>Panel Samjuro</h1>
+        <p className="auth-subtitle">Entra con el correo y la contraseña de Samjuro.</p>
         <form onSubmit={submitLogin} style={{ display: "grid", gap: 12, marginTop: 22, textAlign: "left" }}>
           <label className="field">Correo
             <input type="email" autoComplete="username" required
@@ -1161,7 +1163,7 @@ export default function BusinessPanel() {
           </button>
         </form>
         <p className="auth-subtitle" style={{ marginTop: 20 }}>
-          <a href="/negocio/recuperar"><b>¿Olvidaste contraseña?</b></a>
+          <a href={`${PANEL_PATH}/recuperar`}><b>¿Olvidaste contraseña?</b></a>
           <br />
           Cloudflare Access te enviará un PIN a tu correo para crear una contraseña nueva.
         </p>
@@ -1866,7 +1868,7 @@ export default function BusinessPanel() {
           <div><small>Verificación en dos pasos</small><b>{data.mfaEnabled ? "Activada" : "Desactivada"}</b></div>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-          <a className="btn" href="/negocio/recuperar">Cambiar contraseña</a>
+          <a className="btn" href={`${PANEL_PATH}/recuperar`}>Cambiar contraseña</a>
           {!data.mfaEnabled && !mfaSetup && <button className="btn" onClick={setupMfa} disabled={busy}>Activar verificación en dos pasos</button>}
           {data.mfaEnabled && <label className="field" style={{ minWidth: 240 }}>Código para desactivar
             <input inputMode="numeric" maxLength={6} value={mfaCode}

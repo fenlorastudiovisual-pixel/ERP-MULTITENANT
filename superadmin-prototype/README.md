@@ -1,6 +1,6 @@
 # ERP Multitenant — Super Admin y ERP operativo
 
-Centro de control del plataforma y panel operativo de cada negocio. Diseño independiente: no reutiliza código ni datos de ningún proyecto anterior. El foco actual es el ERP real de `/negocio`, no los prototipos de demos.
+Centro de control del plataforma y panel operativo de cada negocio. Diseño independiente: no reutiliza código ni datos de ningún proyecto anterior. El foco actual es el ERP real de `/samjuro`, no los prototipos de demos. `/negocio` solo redirige a `/samjuro`.
 
 ## Arrancar
 
@@ -52,8 +52,8 @@ Además de la aplicación de la consola, hay que dejar **siete rutas** en Zero T
 | Aplicación | Dominio | Path | Política |
 | --- | --- | --- | --- |
 | `ERP Multitenant` (consola) | `erp.fenloravisual.com` | vacío o `*` | **Allow**: Email `fenlorastudiovisual@gmail.com`, One-time PIN |
-| `ERP Multitenant — Negocio` | `erp.fenloravisual.com` | `negocio/recuperar*` | **Allow**: Email del negocio, One-time PIN |
-| `ERP Multitenant — Panel negocio` | `erp.fenloravisual.com` | `negocio*` | **Bypass**: Include = Everyone |
+| `ERP Multitenant — Negocio` | `erp.fenloravisual.com` | `negocio/recuperar*`, `samjuro/recuperar*` | **Allow**: Email del negocio, One-time PIN |
+| `ERP Multitenant — Panel negocio` | `erp.fenloravisual.com` | `negocio*`, `samjuro*` | **Bypass**: Include = Everyone |
 | `ERP Multitenant — Estáticos` | `erp.fenloravisual.com` | `_next/*` | **Bypass**: Include = Everyone |
 | `ERP Multitenant — Favicon` | `erp.fenloravisual.com` | `favicon.ico` | **Bypass**: Include = Everyone |
 | `ERP Multitenant — Demos públicas` | `erp.fenloravisual.com` | `demo/*` | **Bypass**: Include = Everyone |
@@ -63,7 +63,7 @@ Además de la aplicación de la consola, hay que dejar **siete rutas** en Zero T
 
 El Path de las demos es `demo/*` (con barra) y no `demo*`: así `/demo/<token>` queda público pero `/demos` (el centro privado del Super Admin) sigue protegido por la consola.
 
-Las dos aplicaciones de `_next/*` y `favicon.ico` son imprescindibles: sin ellas, la regla `*` de la consola protege los JS/CSS y el navegador recibe un 302 de Access al pedir `/_next/static/...`. La página queda entonces en «Cargando tu negocio…» y ningún botón (incluido «¿Olvidaste contraseña?») funciona, aunque `/negocio` esté en Bypass.
+Las dos aplicaciones de `_next/*` y `favicon.ico` son imprescindibles: sin ellas, la regla `*` de la consola protege los JS/CSS y el navegador recibe un 302 de Access al pedir `/_next/static/...`. La página queda entonces en «Cargando tu negocio…» y ningún botón (incluido «¿Olvidaste contraseña?») funciona, aunque `/samjuro` esté en Bypass.
 
 La aplicación de la API de demos es imprescindible: la página `/demo/<token>` llama a `/api/demo/<token>` y a `/api/demo/<token>/lead`. Si solo se hace bypass de `demo/*`, la página carga pero los datos y la captura de lead piden PIN. No basta con añadir `api/demo/*` como segundo *destination* de la app de demos: Cloudflare usa el **dominio canónico** de la aplicación, así que hace falta una aplicación separada. Sin ella, un prospecto ve la demo vacía o un error al solicitar acceso.
 
@@ -74,21 +74,22 @@ Verificación esperada en producción:
 /api/demo/<token>        → 200 con JSON de la demo
 /api/demo/<token>/lead   → GET 405, POST crea el lead
 /_next/static/<chunk>    → 200 sin PIN (si da 302, el panel se queda cargando)
-/negocio                 → 200 sin PIN
-/negocio/recuperar       → 302 al login con One-time PIN
+/samjuro                 → 200 sin PIN
+/samjuro/recuperar       → 302 al login con One-time PIN
+/negocio                 → 307 a /samjuro
 /demos                   → 302 al login con One-time PIN
 ```
 
 ### Crear o restablecer la contraseña del negocio
 
-El panel del negocio usa contraseña propia. Cloudflare Access **no envía enlaces desde la app**: envía un PIN de un solo uso al correo cuando esa persona abre la ruta protegida `/negocio/recuperar`.
+El panel del negocio usa contraseña propia. Cloudflare Access **no envía enlaces desde la app**: envía un PIN de un solo uso al correo cuando esa persona abre la ruta protegida `/samjuro/recuperar`.
 
-1. Al crear un negocio en **Tenants → Nuevo negocio**, se vincula el correo del administrador como `owner` y aparece una ventana con el enlace `/negocio/recuperar`. Envíale ese enlace al correo del negocio (botón **Copiar enlace**).
+1. Al crear un negocio en **Tenants → Nuevo negocio**, se vincula el correo del administrador como `owner` y aparece una ventana con el enlace `/samjuro/recuperar`. Envíale ese enlace al correo del negocio (botón **Copiar enlace**).
 2. La persona abre el enlace, elige **One-time PIN**, escribe su correo e introduce el PIN que le llega.
 3. Cloudflare Access verifica el correo mediante el JWT (`cf-access-jwt-assertion`). La app confirma la identidad del tenant y permite crear la contraseña (mínimo 12 caracteres). No se acepta un correo escrito a mano en el formulario.
-4. Después entra en `/negocio` con ese correo y esa contraseña. Si la olvida, en el login pulsa **¿Olvidaste contraseña?** y repite el paso 2.
+4. Después entra en `/samjuro` con ese correo y esa contraseña. Si la olvida, en el login pulsa **¿Olvidaste contraseña?** y repite el paso 2.
 
-Condición indispensable: el correo del negocio debe estar permitido en la aplicación Access de `negocio/recuperar*`. Si solo está permitido `fenlorastudiovisual@gmail.com`, los demás correos reciben un PIN pero Access no los autoriza. El PIN lo envía Cloudflare; la app no tiene proveedor de correo propio.
+Condición indispensable: el correo del negocio debe estar permitido en la aplicación Access de `samjuro/recuperar*`. Si solo está permitido `fenlorastudiovisual@gmail.com`, los demás correos reciben un PIN pero Access no los autoriza. El PIN lo envía Cloudflare; la app no tiene proveedor de correo propio.
 
 **No actives Google y no toques ninguna otra aplicación de Zero Trust.**
 

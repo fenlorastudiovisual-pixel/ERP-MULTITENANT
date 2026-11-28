@@ -6,6 +6,12 @@ initOpenNextCloudflareForDev();
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  async redirects() {
+    return [
+      { source: "/negocio", destination: "/samjuro", permanent: false },
+      { source: "/negocio/recuperar", destination: "/samjuro/recuperar", permanent: false },
+    ];
+  },
 };
 
 export default nextConfig;

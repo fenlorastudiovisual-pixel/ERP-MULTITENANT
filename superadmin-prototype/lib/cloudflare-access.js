@@ -20,6 +20,8 @@
 const DEFAULT_BASE_URL = "https://api.cloudflare.com/client/v4";
 const DEFAULT_APP_NAME = "ERP Multitenant - Recuperacion";
 const DEFAULT_POLICY_NAME = "Acceso negocio";
+const PANEL_APP_NAME = "ERP Multitenant - Panel negocio";
+const BUSINESS_SLUG = "samjuro";
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const POLICY_FIELDS = [
@@ -29,7 +31,21 @@ const POLICY_FIELDS = [
   "purpose_justification_prompt", "mfa_config", "connection_rules",
 ];
 
+// Campos editables de una Access application. Se toman del GET completo y se
+// reenvían tal cual; nunca se inventan ni se reenvían id/fechas/policies.
+const APP_FIELDS = [
+  "name", "type", "domain", "paths", "session_duration", "allowed_idps",
+  "auto_redirect_to_identity", "enable_binding_cookie", "http_only_cookie_attribute",
+  "same_site_cookie_attribute", "skip_interstitial", "app_launcher_visible",
+  "service_auth_401_redirect", "logo_url", "custom_deny_message", "custom_deny_url",
+  "cors_headers", "options_preflight_bypass", "tags", "min_auth_age",
+  "additional_domains", "mfa_config", "purpose_justification_required",
+  "purpose_justification_prompt", "isolation_required", "connection_rules",
+  "policy_ids",
+];
+
 const norm = (value) => String(value ?? "").trim().toLowerCase();
+const normAppName = (value) => norm(value).replace(/[—–−]/g, "-").replace(/\s+/g, " ");
 
 export function normalizeEmail(value) {
   const email = norm(value);
@@ -133,6 +149,33 @@ export function createCloudflareAccessClient({
     return body;
   }
 
+  function appBody(app) {
+    if (!app?.name || !app?.domain || !app?.type) {
+      throw new Error("Access application incompleta; no se actualiza");
+    }
+    const body = {};
+    for (const field of APP_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(app, field)) body[field] = app[field];
+    }
+    const policyIds = Array.isArray(app.policy_ids)
+      ? app.policy_ids
+      : Array.isArray(app.policies)
+        ? app.policies.map((item) => item?.id).filter(Boolean)
+        : null;
+    if (policyIds) body.policy_ids = policyIds;
+    if (!Array.isArray(body.paths) || body.paths.length === 0) {
+      throw new Error("Access application sin paths; no se actualiza");
+    }
+    return body;
+  }
+
+  async function findAppByName(names, cachedApps = null) {
+    const apps = cachedApps || await paged(`/accounts/${accountId}/access/apps`);
+    const wanted = names.map(normAppName);
+    const matches = apps.filter((app) => wanted.includes(normAppName(app?.name)));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   return {
     enabled,
 
@@ -170,6 +213,42 @@ export function createCloudflareAccessClient({
         return { ok: false, reason: "error_api", detail: String(error?.message || error) };
       }
     },
+
+    /**
+     * Añade paths a una Access application existente. Nunca quita los paths
+     * actuales y falla cerrado si la app no es única o el body es incompleto.
+     */
+    async ensureAppPaths({ names, paths }) {
+      if (!enabled) return { ok: false, skipped: true, reason: "cloudflare_access_no_configurado" };
+      const wanted = (Array.isArray(paths) ? paths : []).map(String).filter(Boolean);
+      if (wanted.length === 0) return { ok: false, reason: "sin_paths" };
+      try {
+        const apps = await paged(`/accounts/${accountId}/access/apps`);
+        let found = null;
+        // Los nombres son alias del mismo destino: se prueba el primero que
+        // identifique una única app. Un nombre ambiguo nunca se actualiza.
+        for (const name of names) {
+          found = await findAppByName([name], apps);
+          if (found) break;
+        }
+        if (!found?.id) return { ok: false, reason: "app_no_encontrada_o_ambigua" };
+        const app = await request(`/accounts/${accountId}/access/apps/${found.id}`);
+        const current = Array.isArray(app?.paths) ? app.paths.map(String) : [];
+        const next = [...current];
+        for (const path of wanted) {
+          if (!next.some((item) => norm(item) === norm(path))) next.push(path);
+        }
+        if (next.length === current.length) {
+          return { ok: true, changed: false, reason: "ya_presente", paths: next };
+        }
+        const body = appBody(app);
+        body.paths = next;
+        await request(`/accounts/${accountId}/access/apps/${app.id}`, { method: "PUT", body });
+        return { ok: true, changed: true, paths: next };
+      } catch (error) {
+        return { ok: false, reason: "error_api", detail: String(error?.message || error) };
+      }
+    },
   };
 }
 
@@ -195,6 +274,34 @@ export async function syncRecoveryAccessEmails(emails, { client = createDefaultC
   return {
     enabled: Boolean(client.enabled),
     attempted: unique.length,
+    added: results.filter((result) => result.changed === true).length,
+    unchanged: results.filter((result) => result.reason === "ya_presente").length,
+    failed: results.filter((result) => result.ok === false).length,
+    results,
+  };
+}
+
+/**
+ * Añade las rutas del nombre visible del negocio a las aplicaciones de Access.
+ * Conserva `negocio*` para no romper enlaces antiguos y nunca quita paths.
+ */
+export async function syncBusinessAppPaths({
+  client = createDefaultCloudflareAccessClient(),
+  slug = BUSINESS_SLUG,
+} = {}) {
+  const safeSlug = String(slug || "").trim().replace(/[^a-z0-9-]/gi, "").toLowerCase();
+  if (!safeSlug) return { enabled: Boolean(client.enabled), attempted: 0, added: 0, unchanged: 0, failed: 1, results: [] };
+  const targets = [
+    { target: "panel", names: [PANEL_APP_NAME], paths: [`${safeSlug}*`] },
+    { target: "recuperacion", names: [DEFAULT_APP_NAME, "ERP Multitenant — Negocio"], paths: [`${safeSlug}/recuperar*`] },
+  ];
+  const results = [];
+  for (const item of targets) {
+    results.push({ target: item.target, ...(await client.ensureAppPaths(item)) });
+  }
+  return {
+    enabled: Boolean(client.enabled),
+    attempted: results.length,
     added: results.filter((result) => result.changed === true).length,
     unchanged: results.filter((result) => result.reason === "ya_presente").length,
     failed: results.filter((result) => result.ok === false).length,

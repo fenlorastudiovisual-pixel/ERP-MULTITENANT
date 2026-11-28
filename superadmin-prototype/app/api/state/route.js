@@ -7,7 +7,7 @@ import { NextResponse } from "next/server";
 import { dbEnabled, runAsSuperAdmin } from "../../../lib/db";
 import { getSessionUser } from "../../../lib/auth";
 import { buildSyncQueries } from "../../../lib/state-sync";
-import { syncRecoveryAccessEmails } from "../../../lib/cloudflare-access";
+import { syncRecoveryAccessEmails, syncBusinessAppPaths } from "../../../lib/cloudflare-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -78,17 +78,34 @@ export async function PUT(request) {
     // solo si hay token real. Un fallo de Access nunca impide guardar el ERP.
     let access = { enabled: false, attempted: 0, added: 0, unchanged: 0, failed: 0 };
     try {
-      const summary = await syncRecoveryAccessEmails(
-        (Array.isArray(payload.tenants) ? payload.tenants : []).map((tenant) => tenant?.email)
-      );
+      const [summary, paths] = await Promise.all([
+        syncRecoveryAccessEmails(
+          (Array.isArray(payload.tenants) ? payload.tenants : []).map((tenant) => tenant?.email)
+        ),
+        syncBusinessAppPaths(),
+      ]);
       access = {
-        enabled: summary.enabled, attempted: summary.attempted, added: summary.added,
-        unchanged: summary.unchanged, failed: summary.failed,
-        errors: summary.results
-          .filter((result) => result.ok === false)
-          .map((result) => ({
-            email: result.email || null, reason: result.reason, detail: result.detail || null,
-          })),
+        enabled: summary.enabled,
+        attempted: summary.attempted + paths.attempted,
+        added: summary.added + paths.added,
+        unchanged: summary.unchanged + paths.unchanged,
+        failed: summary.failed + paths.failed,
+        errors: [
+          ...summary.results
+            .filter((result) => result.ok === false)
+            .map((result) => ({
+              email: result.email || null, reason: result.reason, detail: result.detail || null,
+            })),
+          ...paths.results
+            .filter((result) => result.ok === false)
+            .map((result) => ({
+              target: result.target, reason: result.reason, detail: result.detail || null,
+            })),
+        ],
+        paths: paths.results.map((result) => ({
+          target: result.target, ok: result.ok, changed: result.changed === true,
+          reason: result.reason, paths: result.paths || null,
+        })),
       };
     } catch {
       // fail-safe: se reporta desactivado, pero el estado ya quedó guardado.

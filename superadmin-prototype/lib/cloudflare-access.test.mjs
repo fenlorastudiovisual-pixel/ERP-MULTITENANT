@@ -5,11 +5,27 @@ import {
   cloudflareAccessEnabled,
   normalizeEmail,
   syncRecoveryAccessEmails,
+  syncBusinessAppPaths,
 } from "./cloudflare-access.js";
 
 const TOKEN = "token-de-prueba-no-real";
 const ACCOUNT = "cuenta-de-prueba";
-const APP = { id: "app-1", name: "ERP Multitenant - Recuperacion", paths: ["negocio/recuperar*"] };
+const APP = {
+  id: "app-1",
+  name: "ERP Multitenant - Recuperacion",
+  domain: "erp.fenloravisual.com",
+  type: "self_hosted",
+  paths: ["negocio/recuperar*"],
+  policy_ids: ["pol-1"],
+};
+const PANEL = {
+  id: "app-2",
+  name: "ERP Multitenant — Panel negocio",
+  domain: "erp.fenloravisual.com",
+  type: "self_hosted",
+  paths: ["negocio*"],
+  policy_ids: ["pol-bypass"],
+};
 
 function policy(overrides = {}) {
   return {
@@ -26,7 +42,7 @@ function policy(overrides = {}) {
   };
 }
 
-function fakeCloudflare({ apps = [APP], policies = [policy()], reusablePolicies = [] } = {}) {
+function fakeCloudflare({ apps = [structuredClone(APP)], policies = [policy()], reusablePolicies = [] } = {}) {
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
     const { pathname } = new URL(url);
@@ -54,13 +70,17 @@ function fakeCloudflare({ apps = [APP], policies = [policy()], reusablePolicies 
       }
       result = reusablePolicies.find((item) => item.id === id) || null;
     } else if (/\/access\/apps\/[^/]+$/.test(pathname)) {
+      if ((options.method || "GET") === "PUT") {
+        const index = apps.findIndex((item) => item.id === id);
+        apps[index] = { ...apps[index], ...JSON.parse(options.body) };
+      }
       result = apps.find((item) => item.id === id) || null;
     } else {
       throw new Error(`Ruta inesperada: ${pathname}`);
     }
     return { ok: true, status: 200, json: async () => ({ success: true, result }) };
   };
-  return { fetchImpl, calls, policies, reusablePolicies };
+  return { fetchImpl, calls, apps, policies, reusablePolicies };
 }
 
 function clientFor(fetchImpl, overrides = {}) {
@@ -210,4 +230,43 @@ test("sync deduced up to date: deduplica correos y resume altas y fallos", async
   assert.equal(summary.added, 2);
   assert.equal(summary.unchanged, 0);
   assert.equal(summary.failed, 0);
+});
+
+test("syncBusinessAppPaths añade samjuro sin quitar negocio ni debilitar policies", async () => {
+  const { fetchImpl, calls, apps } = fakeCloudflare({
+    apps: [structuredClone(APP), structuredClone(PANEL)],
+  });
+  const summary = await syncBusinessAppPaths({ client: clientFor(fetchImpl) });
+  assert.equal(summary.added, 2);
+  assert.equal(summary.failed, 0);
+  const puts = calls.filter((call) => call.method === "PUT" && /\/access\/apps\/[^/]+$/.test(call.pathname));
+  assert.equal(puts.length, 2);
+  assert.ok(puts.every((put) => put.body.created_at === undefined));
+  assert.ok(puts.every((put) => put.body.policy_ids.length === 1));
+  assert.deepEqual(apps.find((app) => app.id === "app-1").paths, [
+    "negocio/recuperar*", "samjuro/recuperar*",
+  ]);
+  assert.deepEqual(apps.find((app) => app.id === "app-2").paths, ["negocio*", "samjuro*"]);
+});
+
+test("syncBusinessAppPaths es idempotente", async () => {
+  const { fetchImpl, calls } = fakeCloudflare({
+    apps: [structuredClone(APP), structuredClone(PANEL)],
+  });
+  const client = clientFor(fetchImpl);
+  assert.equal((await syncBusinessAppPaths({ client })).added, 2);
+  const second = await syncBusinessAppPaths({ client });
+  assert.equal(second.added, 0);
+  assert.equal(second.unchanged, 2);
+  assert.equal(calls.filter((call) => call.method === "PUT").length, 2);
+});
+
+test("fail-closed: app de panel ambigua no se modifica", async () => {
+  const { fetchImpl, calls } = fakeCloudflare({
+    apps: [structuredClone(APP), structuredClone(PANEL), { ...structuredClone(PANEL), id: "app-3" }],
+  });
+  const summary = await syncBusinessAppPaths({ client: clientFor(fetchImpl) });
+  const panel = summary.results.find((result) => result.target === "panel");
+  assert.equal(panel.reason, "app_no_encontrada_o_ambigua");
+  assert.equal(calls.some((call) => call.method === "PUT" && call.pathname.endsWith("app-3")), false);
 });

@@ -313,6 +313,12 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 - [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
 - [ ] El código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.
 
+## URL visible del negocio
+
+- [x] El panel se abre en `https://erp.fenloravisual.com/samjuro`. `/negocio` y `/negocio/recuperar` redirigen a `/samjuro`. El login y las APIs internas siguen en `/negocio/api/*`.
+- [x] `syncBusinessAppPaths` añade `samjuro*` y `samjuro/recuperar*` a las apps de Access desde `PUT /api/state`, sin quitar `negocio*` y sin tocar las policies. 115/115 tests.
+- [ ] Ejecutar `PUT /api/state` con sesión de Super Admin tras el deploy y verificar `access.paths` con dos targets `ok: true`; comprobar `/samjuro` → 200 y `/samjuro/recuperar` → 302 a Access.
+
 ## Módulo contable/financiero (avance visible)
 
 Orden acordado con el usuario: primero pantallas útiles, después backend. Estado:
