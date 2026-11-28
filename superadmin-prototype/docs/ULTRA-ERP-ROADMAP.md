@@ -303,9 +303,9 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 ## Pendiente recordatorio: Access automático (no cerrar hasta organizar Samjuro)
 
 - [x] `CF_ACCOUNT_ID` guardado en el Worker desde `npx wrangler whoami --json` (cuenta **Fenlorastudiovisual@gmail.com's Account**). No se imprimió ni se versionó.
-- [ ] Crear el token con permiso **Access: Apps and Policies → Edit**, política de cuenta, 90 días de vigencia (anotar vencimiento). Receta paso a paso en `README.md`. Nunca pegar el secreto en el chat ni en el repo.
-- [ ] Guardar `CF_API_TOKEN` con `wrangler secret put` y verificar solo los nombres con `wrangler secret list`.
-- [ ] Volver a desplegar (`npm run deploy`) y confirmar que `/negocio` sigue en 200 y los estáticos en 200.
+- [x] Token creado con permiso **Access: Apps and Policies → Edit**, política de cuenta y 90 días de vigencia (vencimiento aproximado 26 feb 2027: anotar la fecha exacta que mostró Cloudflare). Receta en `README.md`. El secreto no se pegó en el chat ni en el repo.
+- [x] `CF_API_TOKEN` guardado con `wrangler secret put` y verificado solo por nombre con `wrangler secret list` (aparece junto a `CF_ACCOUNT_ID`). El primer intento desde el directorio padre falló por falta de nombre de Worker; no se subió ni se expuso nada.
+- [x] Redespliegue con `npm run deploy` y confirmación de que `/negocio` y los estáticos siguen en 200 en `erp.fenloravisual.com`.
 - [ ] En la app `ERP Multitenant - Recuperacion`, confirmar que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
 - [ ] Con sesión de Super Admin, guardar el estado (`PUT /api/state`) y comprobar `access.enabled: true`, `failed: 0` y `added ≥ 1` con el correo real del propietario; repetir la segunda vez debe dar `unchanged ≥ 1` y `added: 0`. Si `failed > 0`, mirar `access.errors[].reason` (no contiene secretos).
 - [ ] Renovar el token antes de los 90 días; al vencer, `access.enabled` sigue en `true` pero `failed` crece: hay que reemplazar el secret.
