@@ -34,7 +34,7 @@ const POLICY_FIELDS = [
 // Campos editables de una Access application. Se toman del GET completo y se
 // reenvían tal cual; nunca se inventan ni se reenvían id/fechas/policies.
 const APP_FIELDS = [
-  "name", "type", "domain", "paths", "session_duration", "allowed_idps",
+  "name", "type", "domain", "paths", "destinations", "session_duration", "allowed_idps",
   "auto_redirect_to_identity", "enable_binding_cookie", "http_only_cookie_attribute",
   "same_site_cookie_attribute", "skip_interstitial", "app_launcher_visible",
   "service_auth_401_redirect", "logo_url", "custom_deny_message", "custom_deny_url",
@@ -47,14 +47,31 @@ const APP_FIELDS = [
 const norm = (value) => String(value ?? "").trim().toLowerCase();
 const normAppName = (value) => norm(value).replace(/[—–−]/g, "-").replace(/\s+/g, " ");
 
-// Cloudflare devuelve `paths` como strings en el listado, pero el GET detallado
-// puede omitirlo. Se aceptan también entradas { path } por robustez.
-function normalizeAppPaths(value) {
+// La API actual de Access reemplazó `paths` por `destinations[].uri`, que
+// incluye dominio y ruta (por ejemplo `erp.fenloravisual.com/samjuro*`).
+function normalizeHost(value) {
+  return String(value ?? "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+}
+
+function normalizeAppDestinations(value) {
   if (!Array.isArray(value)) return [];
   return value
-    .map((item) => (typeof item === "string" ? item : item?.path || item?.value || ""))
+    .map((item) => (typeof item === "string" ? item : item?.uri || item?.domain || item?.path || ""))
     .filter(Boolean)
-    .map(String);
+    .map(normalizeHost);
+}
+
+function appendDestinations(app, wantedUris) {
+  const items = Array.isArray(app?.destinations) ? [...app.destinations] : [];
+  const existing = normalizeAppDestinations(items);
+  const added = [];
+  for (const uri of wantedUris) {
+    if (existing.some((item) => norm(item) === norm(uri))) continue;
+    items.push({ type: "public", uri });
+    existing.push(uri);
+    added.push(uri);
+  }
+  return { items, existing, added };
 }
 
 export function normalizeEmail(value) {
@@ -159,20 +176,22 @@ export function createCloudflareAccessClient({
     return body;
   }
 
-  function appBody(app, finalPaths = null) {
+  function appBody(app, finalDestinations = null) {
     if (!app?.name || !app?.domain || !app?.type) {
       throw new Error("Access application incompleta; no se actualiza");
     }
     const body = {};
     for (const field of APP_FIELDS) {
-      if (field === "paths") continue;
+      if (field === "destinations") continue;
       if (Object.prototype.hasOwnProperty.call(app, field)) body[field] = app[field];
     }
-    const paths = finalPaths === null ? normalizeAppPaths(app.paths) : normalizeAppPaths(finalPaths);
-    if (paths.length === 0) {
-      throw new Error("Access application sin paths; no se actualiza");
+    const destinations = finalDestinations === null
+      ? app.destinations
+      : finalDestinations;
+    if (normalizeAppDestinations(destinations).length === 0) {
+      throw new Error("Access application sin destinations; no se actualiza");
     }
-    body.paths = paths;
+    body.destinations = destinations;
     const policyIds = Array.isArray(app.policy_ids)
       ? app.policy_ids
       : Array.isArray(app.policies)
@@ -228,7 +247,7 @@ export function createCloudflareAccessClient({
     },
 
     /**
-     * Añade paths a una Access application existente. Nunca quita los paths
+     * Añade destinations a una Access application existente. Nunca quita las
      * actuales y falla cerrado si la app no es única o el body es incompleto.
      */
     async ensureAppPaths({ names, paths }) {
@@ -246,31 +265,33 @@ export function createCloudflareAccessClient({
         }
         if (!found?.id) return { ok: false, reason: "app_no_encontrada_o_ambigua" };
         const detail = await request(`/accounts/${accountId}/access/apps/${found.id}`);
-        const detailPaths = normalizeAppPaths(detail?.paths);
-        const listPaths = normalizeAppPaths(found?.paths);
-        const current = detailPaths.length > 0 ? detailPaths : listPaths;
-        if (current.length === 0) {
+        const detailDests = normalizeAppDestinations(detail?.destinations);
+        const listDests = normalizeAppDestinations(found?.destinations);
+        const source = detailDests.length > 0 ? detail : found;
+        if (detailDests.length === 0 && listDests.length === 0) {
           return {
-            ok: false, reason: "sin_paths_en_app",
-            detail: "ni el detalle ni el listado devuelven paths; no se modifica la app",
-            pathsObserved: { detail: detail?.paths ?? null, list: found?.paths ?? null },
+            ok: false, reason: "sin_destinations_en_app",
+            detail: "ni el detalle ni el listado devuelven destinations; no se modifica la app",
+            pathsObserved: { detail: detail?.destinations ?? null, list: found?.destinations ?? null },
           };
         }
-        const next = [...current];
-        for (const path of wanted) {
-          if (!next.some((item) => norm(item) === norm(path))) next.push(path);
-        }
-        if (next.length === current.length) {
+        const known = detailDests.length > 0 ? detailDests : listDests;
+        const hostFromDests = known.map((uri) => uri.split("/")[0]).find(Boolean);
+        const domain = normalizeHost(hostFromDests || detail?.domain || found?.domain);
+        if (!domain) return { ok: false, reason: "sin_dominio_en_app" };
+        const wantedUris = wanted.map((path) => `${domain}/${String(path).replace(/^\/+/, "")}`);
+        const { items, existing, added } = appendDestinations(source, wantedUris);
+        if (added.length === 0) {
           return {
-            ok: true, changed: false, reason: "ya_presente", paths: next,
-            pathsSource: detailPaths.length > 0 ? "detalle" : "listado",
+            ok: true, changed: false, reason: "ya_presente", paths: existing,
+            pathsSource: detailDests.length > 0 ? "detalle" : "listado",
           };
         }
-        const body = appBody({ ...detail, paths: current }, next);
+        const body = appBody({ ...detail, destinations: items }, items);
         await request(`/accounts/${accountId}/access/apps/${found.id}`, { method: "PUT", body });
         return {
-          ok: true, changed: true, paths: next,
-          pathsSource: detailPaths.length > 0 ? "detalle" : "listado",
+          ok: true, changed: true, paths: existing, added,
+          pathsSource: detailDests.length > 0 ? "detalle" : "listado",
         };
       } catch (error) {
         return { ok: false, reason: "error_api", detail: String(error?.message || error) };

@@ -15,7 +15,7 @@ const APP = {
   name: "ERP Multitenant - Recuperacion",
   domain: "erp.fenloravisual.com",
   type: "self_hosted",
-  paths: ["negocio/recuperar*"],
+  destinations: [{ type: "public", uri: "erp.fenloravisual.com/negocio/recuperar*" }],
   policy_ids: ["pol-1"],
 };
 const PANEL = {
@@ -23,7 +23,7 @@ const PANEL = {
   name: "ERP Multitenant — Panel negocio",
   domain: "erp.fenloravisual.com",
   type: "self_hosted",
-  paths: ["negocio*"],
+  destinations: [{ type: "public", uri: "erp.fenloravisual.com/negocio*" }],
   policy_ids: ["pol-bypass"],
 };
 
@@ -243,10 +243,15 @@ test("syncBusinessAppPaths añade samjuro sin quitar negocio ni debilitar polici
   assert.equal(puts.length, 2);
   assert.ok(puts.every((put) => put.body.created_at === undefined));
   assert.ok(puts.every((put) => put.body.policy_ids.length === 1));
-  assert.deepEqual(apps.find((app) => app.id === "app-1").paths, [
-    "negocio/recuperar*", "samjuro/recuperar*",
+  const uris = (app) => app.destinations.map((item) => item.uri);
+  assert.deepEqual(uris(apps.find((app) => app.id === "app-1")), [
+    "erp.fenloravisual.com/negocio/recuperar*",
+    "erp.fenloravisual.com/samjuro/recuperar*",
   ]);
-  assert.deepEqual(apps.find((app) => app.id === "app-2").paths, ["negocio*", "samjuro*"]);
+  assert.deepEqual(uris(apps.find((app) => app.id === "app-2")), [
+    "erp.fenloravisual.com/negocio*",
+    "erp.fenloravisual.com/samjuro*",
+  ]);
 });
 
 test("syncBusinessAppPaths es idempotente", async () => {
@@ -261,7 +266,7 @@ test("syncBusinessAppPaths es idempotente", async () => {
   assert.equal(calls.filter((call) => call.method === "PUT").length, 2);
 });
 
-test("syncBusinessAppPaths usa los paths del listado si el detalle los omite", async () => {
+test("syncBusinessAppPaths usa los destinations del listado si el detalle los omite", async () => {
   const base = fakeCloudflare({ apps: [structuredClone(APP), structuredClone(PANEL)] });
   const fetchImpl = async (url, options = {}) => {
     const response = await base.fetchImpl(url, options);
@@ -270,7 +275,7 @@ test("syncBusinessAppPaths usa los paths del listado si el detalle los omite", a
       const json = await response.json();
       return {
         ...response,
-        json: async () => ({ ...json, result: { ...json.result, paths: [] } }),
+        json: async () => ({ ...json, result: { ...json.result, destinations: [] } }),
       };
     }
     return response;
@@ -279,7 +284,10 @@ test("syncBusinessAppPaths usa los paths del listado si el detalle los omite", a
   assert.equal(summary.failed, 0);
   assert.equal(summary.added, 2);
   assert.ok(summary.results.every((result) => result.pathsSource === "listado"));
-  assert.deepEqual(base.apps.find((app) => app.id === "app-2").paths, ["negocio*", "samjuro*"]);
+  assert.deepEqual(base.apps.find((app) => app.id === "app-2").destinations.map((item) => item.uri), [
+    "erp.fenloravisual.com/negocio*",
+    "erp.fenloravisual.com/samjuro*",
+  ]);
 });
 
 test("fail-closed: app de panel ambigua no se modifica", async () => {
