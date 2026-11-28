@@ -323,6 +323,36 @@ export const OBJECTS = Object.freeze({
     permissions: { viewer: ["read"], manager: ["read"], admin: ["read", "create", "update"] },
   }),
 
+  esgMetric: object({
+    name: "esgMetric",
+    table: "erp_esg_metrics",
+    label: "Métrica ESG",
+    fields: ["id", "tenant_id", "code", "name", "dimension", "unit", "scope", "source_kind", "aggregation", "factor", "factor_source_ref", "status"],
+    required: ["tenant_id", "code", "name", "dimension", "unit"],
+    unique: [["tenant_id", "code"]],
+    permissions: { viewer: ["read"], manager: ["read"], admin: ["read", "create", "update"] },
+  }),
+
+  esgObservation: object({
+    name: "esgObservation",
+    table: "erp_esg_observations",
+    label: "Observación ESG trazable",
+    fields: ["id", "tenant_id", "metric_id", "period", "value", "measured_at", "source_ref", "source_kind", "entity_id"],
+    required: ["tenant_id", "metric_id", "period", "value", "measured_at", "source_ref"],
+    unique: [["tenant_id", "metric_id", "period", "source_ref"]],
+    permissions: { viewer: ["read"], admin: ["read", "create", "update"] },
+  }),
+
+  esgReport: object({
+    name: "esgReport",
+    table: "erp_esg_reports",
+    label: "Reporte ESG con brechas explícitas",
+    fields: ["id", "tenant_id", "period", "payload"],
+    required: ["tenant_id", "period"],
+    unique: [["tenant_id", "period"]],
+    permissions: { viewer: ["read"], admin: ["read", "create", "update"] },
+  }),
+
   party: object({
     name: "party",
     table: "partners",

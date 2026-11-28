@@ -47,7 +47,8 @@ try {
       (select count(*)::int from public.erp_ledgers) as ledgers,
       (select count(*)::int from public.erp_posting_rules) as rules,
       (select count(*)::int from public.erp_consolidation_groups) as groups,
-      (select count(*)::int from public.erp_consolidation_members) as members
+      (select count(*)::int from public.erp_consolidation_members) as members,
+      (select count(*)::int from public.erp_esg_metrics) as esg_metrics
   `);
   console.log("Seed aplicado:", JSON.stringify(rows[0]));
 } catch (error) {

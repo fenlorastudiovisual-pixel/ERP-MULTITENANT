@@ -14,3 +14,5 @@ export * from "./accounting-service.js";
 export * from "./workflow-definitions.js";
 export * from "./epm.js";
 export * from "./epm-service.js";
+export * from "./esg.js";
+export * from "./esg-service.js";

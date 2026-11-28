@@ -27,6 +27,7 @@ const ULTRA_SECTIONS = [
   { id: "consolidation", label: "Consolidación" },
   { id: "workflows", label: "Workflows" },
   { id: "epm", label: "EPM y caja" },
+  { id: "esg", label: "ESG" },
 ];
 
 const ORDER_STATUS = {
@@ -144,10 +145,11 @@ export default function BusinessPanel() {
   const [countWarehouse, setCountWarehouse] = useState("");
   const [countRows, setCountRows] = useState([]);
 
-  // Ultra ERP: cinco APIs gobernadas, mismas reglas de tenant que el resto.
+  // Ultra ERP: seis APIs gobernadas, mismas reglas de tenant que el resto.
   const [ultra, setUltra] = useState({
     config: null, entries: [], groups: [], members: [], workflows: null,
     budgets: [], cash: [], forecasts: [], plan: null, comparison: null, consolidation: null,
+    esgMetrics: [], esgObservations: [], esgReport: null, esgReports: [], esgComparison: null,
   });
   const [ultraSection, setUltraSection] = useState("config");
   const [ultraForm, setUltraForm] = useState({
@@ -156,6 +158,9 @@ export default function BusinessPanel() {
     budgetCode: "", budgetName: "", period: "2026-11", account: "4135", amount: "",
     budgetId: "", dimensions: "{}", cashDate: "2026-11-30", cashDirection: "in", cashAmount: "",
     forecastPeriod: "2026-11", forecastAmount: "", forecastPeriods: "2",
+    esgPeriod: "2026-11", esgFrom: "2026-10", esgTo: "2026-11",
+    esgMetricCode: "gov.audit_events", esgValue: "", esgMeasuredAt: "2026-11-30",
+    esgSourceRef: "", esgSourceKind: "measured",
   });
 
   // Filtros y paginación
@@ -296,10 +301,14 @@ export default function BusinessPanel() {
       jsonRequest("/negocio/api/ultra/epm?view=budgets"),
       jsonRequest("/negocio/api/ultra/epm?view=cash"),
       jsonRequest("/negocio/api/ultra/epm?view=forecast"),
+      jsonRequest("/negocio/api/ultra/esg?view=metrics"),
+      jsonRequest("/negocio/api/ultra/esg?view=observations&period=2026-11"),
+      jsonRequest("/negocio/api/ultra/esg?view=report&period=2026-11"),
+      jsonRequest("/negocio/api/ultra/esg?view=reports"),
     ]);
     const failed = requests.find((result) => !result.ok);
     if (failed) setError(failed.json.error || "No se pudo cargar el Ultra ERP");
-    const [ledgers, postings, groups, workflows, budgets, cash, forecasts] = requests;
+    const [ledgers, postings, groups, workflows, budgets, cash, forecasts, esgMetrics, esgObservations, esgReport, esgReports] = requests;
     setUltra((prev) => ({
       ...prev,
       config: ledgers.ok ? ledgers.json : null,
@@ -310,6 +319,10 @@ export default function BusinessPanel() {
       budgets: budgets.ok ? budgets.json.budgets || [] : [],
       cash: cash.ok ? cash.json.positions || [] : [],
       forecasts: forecasts.ok ? forecasts.json.forecasts || [] : [],
+      esgMetrics: esgMetrics.ok ? esgMetrics.json.metrics || [] : [],
+      esgObservations: esgObservations.ok ? esgObservations.json.observations || [] : [],
+      esgReport: esgReport.ok ? esgReport.json.report || null : null,
+      esgReports: esgReports.ok ? esgReports.json.reports || [] : [],
     }));
     if (!failed) setError("");
   }, []);
@@ -948,6 +961,55 @@ export default function BusinessPanel() {
       setNotice("Previsión guardada");
       loadUltra();
     });
+  }
+
+  async function deriveEsgGovernance() {
+    await mutate("/negocio/api/ultra/esg", "POST", {
+      action: "derive",
+      period: ultraForm.esgPeriod.trim(),
+    }, (json) => {
+      setNotice(`Gobernanza derivada: ${json.derived?.observations?.length || 0} observaciones`);
+      loadUltra();
+    });
+  }
+
+  async function saveEsgReport() {
+    await mutate("/negocio/api/ultra/esg", "POST", {
+      action: "report",
+      period: ultraForm.esgPeriod.trim(),
+    }, (json) => {
+      setUltra((prev) => ({ ...prev, esgReport: json.report || null }));
+      setNotice(`Reporte ${json.report?.period || ""} guardado con ${json.report?.gaps?.length || 0} brechas`);
+      loadUltra();
+    });
+  }
+
+  async function saveEsgObservation() {
+    await mutate("/negocio/api/ultra/esg", "POST", {
+      action: "observation",
+      code: ultraForm.esgMetricCode.trim(),
+      period: ultraForm.esgPeriod.trim(),
+      value: Number(ultraForm.esgValue),
+      measured_at: ultraForm.esgMeasuredAt,
+      source_ref: ultraForm.esgSourceRef.trim(),
+      source_kind: ultraForm.esgSourceKind,
+    }, () => {
+      setUltraForm((prev) => ({ ...prev, esgValue: "", esgSourceRef: "" }));
+      setNotice("Observación guardada con su fuente");
+      loadUltra();
+    });
+  }
+
+  async function compareEsgPeriods() {
+    const query = new URLSearchParams({
+      view: "comparison",
+      from: ultraForm.esgFrom.trim(),
+      to: ultraForm.esgTo.trim(),
+    });
+    const { ok, json } = await jsonRequest(`/negocio/api/ultra/esg?${query}`);
+    if (!ok) return setError(json.error || "No se pudo comparar los periodos ESG");
+    setUltra((prev) => ({ ...prev, esgComparison: json.comparison || null }));
+    setError("");
   }
 
   if (view === "check") {
@@ -1969,6 +2031,119 @@ export default function BusinessPanel() {
                 { key: "basis", label: "Base" },
               ]} rows={ultra.forecasts} empty="Sin previsiones guardadas" />
             </div>
+          </Panel>
+        </>}
+
+        {ultraSection === "esg" && <>
+          <Panel title="Gobernanza derivada" subtitle="Recuentos reales de tablas del ERP; cero significa ninguna fila, nunca un dato estimado">
+            <div className="two-col">
+              <Field label="Periodo"><input value={ultraForm.esgPeriod} onChange={(e) => setUltraValue("esgPeriod", e.target.value)} placeholder="YYYY-MM" /></Field>
+              <Field label="Fuentes" hint="Las métricas gov.* citan tablas públicas, no texto libre">
+                <input value="public.erp_audit_events · public.erp_derived_entries · public.erp_workflow_instances" readOnly />
+              </Field>
+            </div>
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <Btn tone="primary" disabled={busy || !ultraForm.esgPeriod.trim()} onClick={deriveEsgGovernance}>Derivar gobernanza</Btn>
+              <Btn disabled={busy || !ultraForm.esgPeriod.trim()} onClick={saveEsgReport}>Generar y guardar reporte</Btn>
+            </div>
+          </Panel>
+
+          <div className="chart-grid">
+            <Panel title="Métricas definidas" subtitle="Solo definiciones; sin valores ambientales o sociales inventados" bodyClass="tight">
+              <Table compact columns={[
+                { key: "code", label: "Código" },
+                { key: "dimension", label: "Dimensión", render: (row) => <Tag tone="indigo">{row.dimension}</Tag> },
+                { key: "unit", label: "Unidad" },
+                { key: "source_kind", label: "Fuente" },
+              ]} rows={ultra.esgMetrics} empty="Sin métricas ESG definidas" />
+            </Panel>
+            <Panel title="Observaciones trazables" subtitle="Toda fila exige source_ref y measured_at" bodyClass="tight">
+              <Table compact columns={[
+                { key: "metric_code", label: "Métrica" },
+                { key: "period", label: "Periodo" },
+                { key: "value", label: "Valor", align: "right", render: (row) => Number(row.value || 0).toLocaleString("es-CO") },
+                { key: "source_ref", label: "Fuente" },
+                { key: "measured_at", label: "Medido", render: (row) => dateLabel(row.measured_at) },
+              ]} rows={ultra.esgObservations} empty="Sin observaciones en el periodo" />
+            </Panel>
+          </div>
+
+          <Panel title="Reporte ESG" subtitle="Brechas explícitas: nunca se rellena un dato ausente ni se convierte sin factor con fuente"
+            actions={<Btn size="xs" onClick={loadUltra}>Actualizar</Btn>}>
+            <div className="stat-grid">
+              <Stat label="Cobertura" value={`${ultra.esgReport?.coverage?.covered || 0}/${ultra.esgReport?.coverage?.total || 0}`} icon="◎" tone="green" />
+              <Stat label="kgCO2e reportados" value={Number(ultra.esgReport?.co2e_total || 0).toLocaleString("es-CO")} icon="◈" />
+              <Stat label="Brechas" value={ultra.esgReport?.gaps?.length || 0} icon="!" tone="amber" />
+            </div>
+            <div className="callout" style={{ marginTop: 12 }}>
+              {(ultra.esgReport?.gaps || []).map((gap) => `${gap.metric_code}: ${gap.reason}`).join(" · ") || "Sin brechas en el periodo"}
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <Table compact columns={[
+                { key: "metric_code", label: "Métrica" },
+                { key: "dimension", label: "Dimensión" },
+                { key: "value", label: "Valor", align: "right", render: (row) => `${Number(row.value || 0).toLocaleString("es-CO")} ${row.unit || ""}` },
+                { key: "observations", label: "Obs.", align: "right" },
+                { key: "sources", label: "Fuentes", render: (row) => (row.sources || []).join(" · ") },
+              ]} rows={ultra.esgReport?.rows || []} empty="Genera un reporte para ver las métricas cubiertas" />
+            </div>
+          </Panel>
+
+          <div className="chart-grid">
+            <Panel title="Nueva observación trazable" subtitle="Solo se guarda si declares fuente y fecha de medición">
+              <div className="two-col">
+                <Field label="Métrica">
+                  <select value={ultraForm.esgMetricCode} onChange={(e) => setUltraValue("esgMetricCode", e.target.value)}>
+                    {(ultra.esgMetrics.length ? ultra.esgMetrics.map((item) => item.code) : ["gov.audit_events"]).map((code) => (
+                      <option key={code} value={code}>{code}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Tipo de fuente">
+                  <select value={ultraForm.esgSourceKind} onChange={(e) => setUltraValue("esgSourceKind", e.target.value)}>
+                    <option value="measured">Medida verificable</option>
+                    <option value="derived">Derivada de tabla pública</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="three-col" style={{ marginTop: 10 }}>
+                <Field label="Valor"><input type="number" step="0.01" value={ultraForm.esgValue} onChange={(e) => setUltraValue("esgValue", e.target.value)} /></Field>
+                <Field label="Fecha de medición"><input type="date" value={ultraForm.esgMeasuredAt} onChange={(e) => setUltraValue("esgMeasuredAt", e.target.value)} /></Field>
+                <Field label="Periodo"><input value={ultraForm.esgPeriod} onChange={(e) => setUltraValue("esgPeriod", e.target.value)} placeholder="YYYY-MM" /></Field>
+              </div>
+              <Field label="Referencia de la fuente" hint={ultraForm.esgSourceKind === "derived" ? "Debe comenzar con public.…" : "Factura, acta, medición o documento verificable"}>
+                <input value={ultraForm.esgSourceRef} onChange={(e) => setUltraValue("esgSourceRef", e.target.value)} placeholder="public.erp_audit_events" />
+              </Field>
+              <div style={{ marginTop: 12 }}>
+                <Btn tone="primary" disabled={busy || !ultraForm.esgValue || !ultraForm.esgSourceRef.trim()} onClick={saveEsgObservation}>Guardar observación</Btn>
+              </div>
+            </Panel>
+
+            <Panel title="Comparación entre periodos" subtitle="Mismo código y unidad; nunca mezcla fuentes ni monedas">
+              <div className="three-col">
+                <Field label="Desde"><input value={ultraForm.esgFrom} onChange={(e) => setUltraValue("esgFrom", e.target.value)} placeholder="YYYY-MM" /></Field>
+                <Field label="Hasta"><input value={ultraForm.esgTo} onChange={(e) => setUltraValue("esgTo", e.target.value)} placeholder="YYYY-MM" /></Field>
+                <Field label="Acción"><Btn disabled={busy} onClick={compareEsgPeriods}>Comparar</Btn></Field>
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <Table compact columns={[
+                  { key: "metric_code", label: "Métrica" },
+                  { key: "from", label: "Anterior", align: "right" },
+                  { key: "to", label: "Actual", align: "right" },
+                  { key: "variance", label: "Variación", align: "right", render: (row) => Number(row.variance || 0).toLocaleString("es-CO") },
+                  { key: "reason", label: "Nota" },
+                ]} rows={ultra.esgComparison?.rows || []} empty="Compara dos periodos con datos reales" />
+              </div>
+            </Panel>
+          </div>
+
+          <Panel title="Reportes guardados" subtitle="Idempotentes por tenant y periodo" bodyClass="tight">
+            <Table compact columns={[
+              { key: "period", label: "Periodo" },
+              { key: "covered", label: "Cubiertas", align: "right", render: (row) => row.payload?.coverage?.covered || 0 },
+              { key: "gaps", label: "Brechas", align: "right", render: (row) => row.payload?.gaps?.length || 0 },
+              { key: "created_at", label: "Creado", render: (row) => dateLabel(row.created_at) },
+            ]} rows={ultra.esgReports} empty="Aún no hay reportes guardados" />
           </Panel>
         </>}
       </>}

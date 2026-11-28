@@ -582,6 +582,65 @@ create table if not exists public.erp_forecasts (
   unique (tenant_id, entity_id, period, currency, method)
 );
 
+-- ── ESG trazable (Fase 3B) ───────────────────────────────────────────────────
+-- Ninguna tabla de esta sección permite datos sin fuente. Los factores de
+-- emisión exigen su propia referencia; no se siembran valores ambientales ni
+-- sociales inventados.
+create table if not exists public.erp_esg_metrics (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  code text not null,
+  name text not null,
+  dimension text not null check (dimension in ('environmental','social','governance')),
+  unit text not null check (unit in ('kwh','m3','kg','kgco2e','units','hours','persons','count','ratio','cop')),
+  scope text check (scope in ('scope1','scope2','scope3')),
+  source_kind text not null default 'measured' check (source_kind in ('measured','derived')),
+  aggregation text not null default 'sum' check (aggregation in ('sum','average','last')),
+  factor numeric(20,6),
+  factor_source_ref text,
+  status text not null default 'active' check (status in ('active','inactive')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (tenant_id, code),
+  unique (tenant_id, id),
+  constraint erp_esg_metrics_factor_source check (
+    factor is null or nullif(btrim(factor_source_ref), '') is not null
+  )
+);
+
+create table if not exists public.erp_esg_observations (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  metric_id uuid not null,
+  period text not null check (period ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  value numeric(20,6) not null check (value >= 0),
+  measured_at date not null,
+  source_ref text not null check (btrim(source_ref) <> ''),
+  source_kind text not null default 'measured' check (source_kind in ('measured','derived')),
+  entity_id uuid references public.erp_entities(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  foreign key (tenant_id, metric_id)
+    references public.erp_esg_metrics (tenant_id, id) on delete cascade,
+  unique (tenant_id, metric_id, period, source_ref),
+  constraint erp_esg_observations_derived_source check (
+    source_kind <> 'derived' or source_ref like 'public.%'
+  )
+);
+
+create table if not exists public.erp_esg_reports (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  period text not null check (period ~ '^\d{4}-(0[1-9]|1[0-2])$'),
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (tenant_id, period)
+);
+
+create index if not exists erp_esg_observations_period_idx
+  on public.erp_esg_observations (tenant_id, period, measured_at desc);
+
 -- ── Auditoría inmutable con hash-chain ───────────────────────────────────────
 create sequence if not exists public.erp_audit_events_seq;
 
@@ -676,6 +735,18 @@ drop trigger if exists erp_budgets_touch on public.erp_budgets;
 create trigger erp_budgets_touch before update on public.erp_budgets
   for each row execute function public.touch_updated_at();
 
+drop trigger if exists erp_esg_metrics_touch on public.erp_esg_metrics;
+create trigger erp_esg_metrics_touch before update on public.erp_esg_metrics
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists erp_esg_observations_touch on public.erp_esg_observations;
+create trigger erp_esg_observations_touch before update on public.erp_esg_observations
+  for each row execute function public.touch_updated_at();
+
+drop trigger if exists erp_esg_reports_touch on public.erp_esg_reports;
+create trigger erp_esg_reports_touch before update on public.erp_esg_reports
+  for each row execute function public.touch_updated_at();
+
 -- ── RLS ──────────────────────────────────────────────────────────────────────
 -- erp_policies y tablas de control usan solo aislamiento por tenant para
 -- evitar recursión en erp_has_permission().
@@ -739,7 +810,10 @@ begin
       ('public.erp_budgets', 'budget'),
       ('public.erp_budget_lines', 'budgetLine'),
       ('public.erp_cash_positions', 'cashPosition'),
-      ('public.erp_forecasts', 'forecast')
+      ('public.erp_forecasts', 'forecast'),
+      ('public.erp_esg_metrics', 'esgMetric'),
+      ('public.erp_esg_observations', 'esgObservation'),
+      ('public.erp_esg_reports', 'esgReport')
     ) as t(table_name, object_name)
   loop
     execute format('alter table %s enable row level security', item.table_name);

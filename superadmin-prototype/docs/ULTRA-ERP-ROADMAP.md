@@ -2,7 +2,7 @@
 
 Este documento materializa la combinación decidida tras revisar ERPNext/Frappe, Huly, NocoBase e IDurar, contrastada con el benchmark 2026 de ERPs enterprise (SAP, Oracle Fusion, NetSuite, Dynamics 365, Workday, Infor, IFS).
 
-**Estado actual: P0 + Fase 2 + Fase 3A (EPM) aplicados y verificados en la BD del ERP.** `npm test` → 69/69 pruebas en verde; `npm run build` → correcto (5 rutas `/negocio/api/ultra/*`). Se aplicaron `ultra-erp-core.sql` (90 sentencias en una transacción; 29 tablas base + 4 de EPM) y `seed-ultra-config.sql` (1 entidad, 2 libros, 4 reglas, 1 grupo, 1 miembro, permisos RLS ampliados a los objetos EPM). Worker desplegado en la versión `c798a156-dd58-43df-8f5a-15367c2a4009`, con UI mínima del Ultra ERP. La BD de **Samjuro no se tocó**.
+**Estado actual: P0 + Fase 2 + Fase 3A (EPM) + Fase 3B (ESG) aplicados y verificados en la BD del ERP.** `npm test` → 80/80 pruebas en verde; `npm run build` → correcto (6 rutas `/negocio/api/ultra/*`). Se aplicaron `ultra-erp-core.sql` (100 sentencias en una transacción; 29 tablas base + 4 de EPM + 3 de ESG) y `seed-ultra-config.sql` (1 entidad, 2 libros, 4 reglas, 1 grupo, 1 miembro, 3 métricas `gov.*` y permisos RLS ampliados a los objetos EPM/ESG). Worker desplegado en la versión `ea61fcde-f2d8-4af0-957a-bd1273915c05`, con UI mínima del Ultra ERP incluida la pestaña ESG. La BD de **Samjuro no se tocó**.
 
 ## Principios arquitectónicos (ADR)
 
@@ -14,6 +14,7 @@ Este documento materializa la combinación decidida tras revisar ERPNext/Frappe,
 - **ADR-006 — Libros paralelos derivados.** Una operación operativa nunca se reescribe para adaptarla a otro libro. Cada ledger (`operational`, `group`, `statutory`, `fiscal`, `budget`) obtiene su propia versión mediante reglas declarativas con FX histórico. Inspirado en SAP ACDOCA y Oracle Subledger Accounting.
 - **ADR-007 — Auditoría append-only con hash-chain.** `erp_audit_events` encadena `hash_prev → hash` por tenant y rechaza `UPDATE`/`DELETE` por trigger. Es la condición no negociable para holdings.
 - **ADR-008 — Agentes gobernados.** El agente propone; solo puede ejecutar si está en la allowlist y, cuando aplica, tras aprobación humana. Toda llamada queda trazada.
+- **ADR-009 — ESG sin estimaciones.** Toda observación exige `source_ref` y `measured_at`; las derivadas citan `public.…`; todo factor de emisión exige `factor_source_ref`. Solo la dimensión ambiental se convierte a kgCO2e y las brechas se publican, nunca se rellenan.
 
 ## Qué se entrega en P0
 
@@ -31,9 +32,11 @@ Este documento materializa la combinación decidida tras revisar ERPNext/Frappe,
 | `lib/ultra/tax.js` | Reglas fiscales por jurisdicción y vigencia; IVA incluido (Samjuro) y exclusivo; validación de payload de factura electrónica sin credenciales. |
 | `lib/ultra/observability.js` | `trace_id`/`span_id`, redacción de secretos en contexto y evaluación de SLO. |
 | `lib/ultra/agents.js` | Definición de agente, allowlist de herramientas, gate humano, ejecución y traza. |
+| `lib/ultra/esg.js` | Motor puro ESG: métricas, observaciones trazables, reporte con brechas y comparación sin mezclar unidades. |
+| `lib/ultra/esg-service.js` | Persistencia ESG, gobernanza derivada de tablas reales y reportes idempotentes. `runner` inyectable e importación diferida de `db.js`. |
 | `lib/ultra/index.js` | Barrel único de los módulos anteriores. |
-| `database/ultra-erp-core.sql` | Migración aditiva aplicada: control plane, libros, FX, consolidación, intercompany, event envelope, feature flags, agentes, hash-chain y tablas EPM. |
-| `lib/ultra/*.test.mjs` | 69 pruebas unitarias sin bases de datos ni dependencias nuevas. |
+| `database/ultra-erp-core.sql` | Migración aditiva aplicada: control plane, libros, FX, consolidación, intercompany, event envelope, feature flags, agentes, hash-chain, tablas EPM y ESG. |
+| `lib/ultra/*.test.mjs` | 80 pruebas unitarias sin bases de datos ni dependencias nuevas. |
 
 ## Brechas cerradas frente al benchmark
 
@@ -48,6 +51,7 @@ Este documento materializa la combinación decidida tras revisar ERPNext/Frappe,
 | Auditoría editable | triggers de hash-chain e inmutabilidad en `erp_audit_events` |
 | IA sin gobernanza | `erp_agent_definitions`, `erp_tool_allowlists`, `erp_approval_gates`, `erp_agent_traces` |
 | Logs con secretos | redacción obligatoria antes de emitir cualquier envelope |
+| ESG sin fuente verificable | `erp_esg_observations` exige `source_ref`/`measured_at`; derivadas citan `public.…`; factores exigen `factor_source_ref` y las brechas se publican |
 
 ## Convención de contexto
 
@@ -66,9 +70,11 @@ La migración SQL **ya se aplicó en la BD del ERP** (verificada: 29 tablas `erp
 ```powershell
 .\node_modules\.bin\dotenvx.cmd run -f .env.local -- node database/migrate-ultra-core.mjs --confirm=ULTRA-CORE
 .\node_modules\.bin\dotenvx.cmd run -f .env.local -- node database/apply-ultra-seed.mjs --confirm=ULTRA-SEED
+.\node_modules\.bin\dotenvx.cmd run -f .env.local -- node database/verify-esg-target.mjs
+.\node_modules\.bin\dotenvx.cmd run -f .env.local -- node database/verify-esg.mjs
 ```
 
-Node no carga `.env.local` automáticamente; por eso se usa `dotenvx`. El migrador usa el protocolo Postgres completo (`pg`) porque el endpoint HTTP de Neon no persiste DDL multi-sentencia; `database/split-sql.mjs` separa las 90 sentencias respetando comentarios, comillas y bloques `$$`. Todo se ejecuta en una sola transacción. El SQL no contiene `DELETE`, `TRUNCATE` ni `DROP TABLE`: solo `CREATE IF NOT EXISTS`, `ALTER ... ADD COLUMN`, `DROP/CREATE POLICY`, `DROP/CREATE TRIGGER`, constraints condicionales y el trigger de hash-chain de auditoría.
+Node no carga `.env.local` automáticamente; por eso se usa `dotenvx`. El migrador usa el protocolo Postgres completo (`pg`) porque el endpoint HTTP de Neon no persiste DDL multi-sentencia; `database/split-sql.mjs` separa las 100 sentencias respetando comentarios, comillas y bloques `$$`. Todo se ejecuta en una sola transacción. El SQL no contiene `DELETE`, `TRUNCATE` ni `DROP TABLE`: solo `CREATE IF NOT EXISTS`, `ALTER ... ADD COLUMN`, `DROP/CREATE POLICY`, `DROP/CREATE TRIGGER`, constraints condicionales y el trigger de hash-chain de auditoría.
 
 ## Verificación de P0
 
@@ -173,22 +179,66 @@ Durante la validación se corrigieron tres defectos reales: el migrador multi-se
 
 Durante la validación se corrigieron seis defectos: expectativa de desviación mal calculada en un test, doble conversión de escala en USD, importación de `fromMinor` desde el módulo equivocado, FK rota al re-guardar presupuestos, `budget.id=null` sobrescribiendo el id devuelto por la BD y `method=null` al guardar previsiones.
 
-### Qué sigue y qué falta en Fase 3
+## Fase 3B — ESG trazable (aplicada)
 
-- **Sigue:** Fase 3B (ESG) y la UI mínima del Ultra ERP sobre las cinco APIs.
-- **Falta:** métricas ESG con fuente de datos real; datos de holding multi-entidad y tasas FX reales para probar consolidación y comparación en otra moneda (no se inventan).
+| Archivo | Qué hace |
+|---|---|
+| `lib/ultra/esg.js` | Motor puro: define métricas, valida observaciones, agrega reportes, calcula brechas y compara periodos sin mezclar unidades. |
+| `lib/ultra/esg-service.js` | Persiste definiciones/observaciones/reportes y deriva gobernanza de `erp_audit_events`, `erp_derived_entries` y `erp_workflow_instances`. `runner` inyectable e importación diferida de `db.js`. |
+| `app/negocio/api/ultra/esg/route.js` | `GET` con `finance.view` y `POST` con `journal.post`. El tenant siempre surge de la sesión. |
+| `database/ultra-erp-core.sql` y `lib/ultra/metadata.js` | Tres objetos ESG con RLS forzado, unicidad por tenant, `CHECK` de fuente y triggers `touch_updated_at`. |
+| `database/seed-ultra-config.sql` | Solo las definiciones `gov.audit_events`, `gov.balanced_entries` y `gov.posted_closures`. Sin observaciones ni factores inventados. |
+| `lib/ultra/esg.test.mjs` y `lib/ultra/esg-service.test.mjs` | 11 pruebas nuevas sin base de datos. |
+| `database/verify-esg-target.mjs` y `database/verify-esg.mjs` | Comprobación de destino (solo lectura) y verificación real de gobernanza, reporte y RLS. |
+
+### Endpoints ESG
+
+| Método y ruta | Resultado |
+|---|---|
+| `GET /negocio/api/ultra/esg?view=metrics` | Definiciones de métricas del tenant. |
+| `GET /negocio/api/ultra/esg?view=observations&period=YYYY-MM` | Observaciones con `source_ref` y `measured_at`. |
+| `GET /negocio/api/ultra/esg?view=report&period=YYYY-MM` | Reporte calculado, sin persistir. |
+| `GET /negocio/api/ultra/esg?view=reports` | Reportes guardados, idempotentes por tenant/periodo. |
+| `GET /negocio/api/ultra/esg?view=comparison&from=YYYY-MM&to=YYYY-MM` | Comparación del mismo código y unidad entre periodos. |
+| `POST /negocio/api/ultra/esg` | `{ "action": "metric" | "observation" | "report" | "derive", ... }`. Requiere `journal.post` y audita cada escritura. |
+
+### Reglas de trazabilidad
+
+- Toda observación exige `source_ref` no vacío y `measured_at` en formato `YYYY-MM-DD`; el `CHECK` de Postgres y el motor lo verifican por duplicado.
+- Una observación `derived` solo puede citar una tabla pública (`public.…`). No se acepta texto libre como fuente derivada.
+- Un factor de emisión solo se aplica si trae `factor_source_ref`; sin él, la brecha se publica y no se convierte a kgCO2e.
+- Solo la dimensión `environmental` se convierte a kgCO2e: los recuentos de gobernanza nunca se transforman en emisiones.
+- La cobertura `3/3` observada en producción significa **solo gobernanza**: no hay definiciones ambientales/sociales hasta que exista una fuente verificable. No es una declaración de neutralidad climática.
+
+### Validación en BD real (ya ejecutada)
+
+- Destino verificado antes del DDL: ERP (`tenants`/`role_permissions` sí; `pedidos`/`vendedoras` no). Samjuro intacto.
+- Migración aditiva: 100 sentencias en una sola transacción; `erp_esg_metrics`, `erp_esg_observations` y `erp_esg_reports` con RLS `true` y `FORCE true`.
+- Seed: 3 métricas `gov.*` y permisos RLS para `owner`/`admin`/`accounting`.
+- Gobernanza derivada para `2026-11`: eventos de auditoría `0` (ninguna fila real en `erp_audit_events`), asientos balanceados `2`, cierres posteados `1`. Cero significa ausencia real, no estimación.
+- Reporte guardado con cobertura `3/3`, `co2e_total = 0` y `gaps = []`; las brechas existen como mecanismo y se muestran cuando una métrica no tiene observación o factor con fuente.
+- RLS real: el rol `sales` ve **0** métricas ESG.
+- Sin sesión, `/negocio/api/ultra/esg?view=metrics` responde `401` en ambos dominios; `/negocio` responde `200`.
+
+Durante la validación se corrigieron tres defectos del primer borrador: `scope` se enviaba como UUID a una columna de texto, la gobernanza derivada no resolvía la métrica por `metric_code` y los contadores de `runAsTenant` se leían como filas en vez de resultados.
+
+### Qué sigue y qué falta en Fase 3B
+
+- **Sigue:** Fase 4 (integraciones con webhooks firmados, SSO y API keys con rotación) y recorrer la UI ESG con una sesión real de `owner`.
+- **Falta:** fuentes verificables para métricas ambientales y sociales, factores de emisión con referencia y entidades FX reales para extender ESG/consolidación al holding. No se inventan.
 
 ## Fases siguientes
 
 1. ~~**Fase 1 — Seed de metadatos.**~~ Aplicado en BD.
 2. ~~**Fase 2 — API de contabilidad derivada.**~~ Aplicada y verificada en BD real.
-3. ~~**Fase 3A — EPM y tesorería.**~~ Aplicada y verificada en BD real. **Falta Fase 3B (ESG).**
-4. **Fase 4 — Integraciones.** Webhooks firmados, OAuth2/OIDC/SAML, conectores y API keys con rotación.
-5. ~~**Fase 5 — UI mínima del Ultra ERP.**~~ Pestaña `Ultra ERP` desplegada con cinco subsecciones. **Falta** PWA/offline, vistas guardadas en URL y comandos contextuales avanzados.
+3. ~~**Fase 3A — EPM y tesorería.**~~ Aplicada y verificada en BD real.
+4. ~~**Fase 3B — ESG trazable.**~~ Aplicada y verificada en BD real.
+5. **Fase 4 — Integraciones.** Webhooks firmados, OAuth2/OIDC/SAML, conectores y API keys con rotación.
+6. ~~**Fase 5 — UI mínima del Ultra ERP.**~~ Pestaña `Ultra ERP` desplegada con seis subsecciones. **Falta** PWA/offline, vistas guardadas en URL y comandos contextuales avanzados.
 
 ## UI mínima del Ultra ERP
 
-La pestaña **Ultra ERP** de `app/negocio/page.js` consume las cinco APIs con la sesión del panel y usa los mismos componentes (`Panel`, `Stat`, `Table`, `Field`, `Tabs`) que el resto del ERP:
+La pestaña **Ultra ERP** de `app/negocio/page.js` consume las seis APIs con la sesión del panel y usa los mismos componentes (`Panel`, `Stat`, `Table`, `Field`, `Tabs`) que el resto del ERP:
 
 | Subsección | Qué permite |
 |---|---|
@@ -197,14 +247,16 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las cinco APIs con la
 | Consolidación | Elegir grupo y fecha de corte, calcular y ver líneas que deben cuadrar. |
 | Workflows | Ver definiciones allowlisted, iniciar un cierre idempotente y avanzar con eventos permitidos. |
 | EPM y caja | Guardar presupuestos, comparar contra el libro `group`, registrar caja y calcular previsiones. |
+| ESG | Derivar gobernanza real, definir observaciones con fuente obligatoria, generar reportes con brechas y comparar periodos. |
 
-`npm test` → 69/69; `npm run build` → correcto; Worker en versión `c798a156-dd58-43df-8f5a-15367c2a4009`.
+`npm test` → 80/80; `npm run build` → correcto; Worker en versión `ea61fcde-f2d8-4af0-957a-bd1273915c05`.
 
 ## Lo que NO se hizo todavía
 
 - No se modificó `SAMJURO`: la verificación previa confirmó que `DATABASE_URL` apunta al ERP (`tenants`/`role_permissions` sí; `pedidos`/`vendedoras` no).
 - Sí se aplicó DDL aditivo a la BD del ERP, con confirmación explícita y en una transacción.
 - No se tocó `pedidos`, `pedido_items`, `vendedoras`, `panel_acceso`, `auth.users` ni secretos.
-- Worker desplegado después de la validación EPM y la UI: versión `c798a156-dd58-43df-8f5a-15367c2a4009` (anteriores: `16577602-…`, `f06ee300-…`). Las cinco rutas `/negocio/api/ultra/*` existen en producción y responden `401` sin sesión en ambos dominios; `/negocio` responde `200`.
+- Worker desplegado después de la validación EPM, la UI y ESG: versión `ea61fcde-f2d8-4af0-957a-bd1273915c05` (anteriores: `c798a156-…`, `16577602-…`, `f06ee300-…`). Las seis rutas `/negocio/api/ultra/*` existen en producción y responden `401` sin sesión en ambos dominios; `/negocio` responde `200`.
 - La UI solo muestra y escribe dentro del tenant de la sesión: no hay selector de tenant del Ultra ERP ni formularios de tasas FX.
 - No se probó consolidación multi-entidad ni FX real: faltan entidades y fuente de tasas; no se inventan.
+- No se sembraron observaciones ambientales, sociales ni factores de emisión: no hay fuente verificable en el piloto.

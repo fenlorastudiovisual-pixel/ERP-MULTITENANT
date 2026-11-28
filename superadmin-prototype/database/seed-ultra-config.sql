@@ -58,6 +58,29 @@ values (
 )
 on conflict (tenant_id, group_id, entity_id, effective_from) do nothing;
 
+-- ESG (Fase 3B): SOLO definiciones derivables de tablas reales. No se siembran
+-- observaciones, valores ambientales/sociales ni factores de emisión.
+insert into public.erp_esg_metrics
+  (id, tenant_id, code, name, dimension, unit, scope, source_kind, aggregation, factor, factor_source_ref, status)
+values
+  ('11000000-0000-4000-8000-000000000001', '76fa9913-4ee3-40c4-bd43-ff300ad78d61',
+   'gov.audit_events', 'Eventos de auditoría del periodo', 'governance', 'count',
+   null, 'derived', 'sum', null, null, 'active'),
+  ('11000000-0000-4000-8000-000000000002', '76fa9913-4ee3-40c4-bd43-ff300ad78d61',
+   'gov.balanced_entries', 'Asientos derivados balanceados', 'governance', 'count',
+   null, 'derived', 'sum', null, null, 'active'),
+  ('11000000-0000-4000-8000-000000000003', '76fa9913-4ee3-40c4-bd43-ff300ad78d61',
+   'gov.posted_closures', 'Cierres posteados', 'governance', 'count',
+   null, 'derived', 'sum', null, null, 'active')
+on conflict (tenant_id, code) do update set
+  name = excluded.name,
+  dimension = excluded.dimension,
+  unit = excluded.unit,
+  scope = excluded.scope,
+  source_kind = excluded.source_kind,
+  aggregation = excluded.aggregation,
+  status = excluded.status;
+
 -- Permisos lógicos exigidos por las policies RLS de las tablas Ultra.
 -- Sin estas filas, un rol owner/admin/accounting no puede ni leer la configuración.
 insert into public.role_permissions (tenant_id, role, permission, allowed)
@@ -75,7 +98,8 @@ cross join (values
   ('eliminationEntry'), ('eventEnvelope'), ('eventDelivery'), ('deadLetter'),
   ('featureFlag'), ('agentDefinition'), ('toolAllowlist'), ('agentRun'),
   ('approvalGate'), ('agentTrace'),
-  ('budget'), ('budgetLine'), ('cashPosition'), ('forecast')
+  ('budget'), ('budgetLine'), ('cashPosition'), ('forecast'),
+  ('esgMetric'), ('esgObservation'), ('esgReport')
 ) as o(object_name)
 cross join (values ('read'), ('create'), ('update'), ('delete'), ('approve'), ('execute')) as a(action)
 on conflict (tenant_id, role, permission) do update set allowed = excluded.allowed;
