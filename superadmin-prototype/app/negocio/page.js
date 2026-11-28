@@ -65,6 +65,12 @@ const FINANCE_TONE = {
   open: "amber", overdue: "rose", posted: "green", reversed: "slate",
 };
 const financeTag = (status) => <Tag tone={FINANCE_TONE[status] || "slate"} dot>{status}</Tag>;
+const journalTotals = (entry) => {
+  const lines = Array.isArray(entry?.lines) ? entry.lines : [];
+  const debit = lines.reduce((sum, line) => sum + Number(line.debit || 0), 0);
+  const credit = lines.reduce((sum, line) => sum + Number(line.credit || 0), 0);
+  return { lines, debit, credit, balanced: Math.abs(debit - credit) < 0.01 };
+};
 const ERP_TONE = {
   draft: "slate", approved: "indigo", partially_received: "amber", received: "green",
   cancelled: "slate", posted: "green", transfer_in: "green", transfer_out: "amber",
@@ -118,6 +124,7 @@ export default function BusinessPanel() {
     kpis: null, monthly: [], aging: [], invoices: [], journal: [], entries: [],
     invoiceableOrders: [], receivables: [], payments: [], accounts: [],
   });
+  const [journalDetail, setJournalDetail] = useState(null);
   const [financeForm, setFinanceForm] = useState({
     orderId: "", partnerId: "", receivableId: "", amount: "", method: "transfer", reference: "",
   });
@@ -1536,12 +1543,13 @@ export default function BusinessPanel() {
         </div>
 
         <div className="chart-grid">
-          <Panel title="Libro contable" subtitle="Cada documento genera débito y crédito" bodyClass="tight">
-            <Table compact columns={[
+          <Panel title="Libro contable" subtitle="Cada documento genera débito y crédito · haz clic en un asiento para ver las líneas" bodyClass="tight">
+            <Table compact onRow={(row) => setJournalDetail(row)} columns={[
               { key: "number", label: "Asiento", render: (row) => <span className="mono">{row.number}</span> },
               { key: "entry_date", label: "Fecha", render: (row) => dateLabel(row.entry_date) },
               { key: "description", label: "Descripción" },
               { key: "total_debit", label: "Débito", align: "right", render: (row) => money(row.total_debit) },
+              { key: "detail", label: "", align: "right", render: () => <span style={{ color: "#6366f1" }}>Ver detalle →</span> },
             ]} rows={finance.entries || []} empty="Aún no hay asientos contables" />
           </Panel>
           <Panel title="Pagos registrados" subtitle="Cobros aplicados a facturas" bodyClass="tight">
@@ -2532,6 +2540,39 @@ export default function BusinessPanel() {
           </Field>
           <Btn tone="primary" onClick={updateOrderStatus} disabled={busy}>Guardar estado</Btn>
         </>}
+      </Drawer>
+
+      <Drawer open={!!journalDetail} onClose={() => setJournalDetail(null)} title={journalDetail ? `Asiento ${journalDetail.number}` : "Asiento"}>
+        {journalDetail && (() => {
+          const totals = journalTotals(journalDetail);
+          return <>
+            <div className="kv">
+              <div><small>Número</small><b className="mono">{journalDetail.number}</b></div>
+              <div><small>Fecha</small><b>{dateLabel(journalDetail.entry_date)}</b></div>
+              <div><small>Origen</small><b>{journalDetail.source_type || "—"}</b></div>
+              <div><small>Estado</small><b>{financeTag(journalDetail.status)}</b></div>
+            </div>
+            <div className="callout">{journalDetail.description}</div>
+            <h4 style={{ margin: "14px 0 8px", fontSize: 12 }}>Líneas del asiento</h4>
+            <Table compact columns={[
+              { key: "account", label: "Cuenta", render: (row) => <div><b className="mono">{row.account_code}</b><div style={{ color: "#8b93a1", fontSize: 10 }}>{row.account_name}</div></div> },
+              { key: "account_type", label: "Tipo" },
+              { key: "partner", label: "Tercero", render: (row) => row.partner || "—" },
+              { key: "debit", label: "Débito", align: "right", render: (row) => money(row.debit) },
+              { key: "credit", label: "Crédito", align: "right", render: (row) => money(row.credit) },
+            ]} rows={totals.lines} empty="Este asiento no tiene líneas registradas" />
+            <div className="kv" style={{ marginTop: 12 }}>
+              <div><small>Total débito</small><b>{money(totals.debit)}</b></div>
+              <div><small>Total crédito</small><b>{money(totals.credit)}</b></div>
+              <div><small>Control</small><b>{totals.balanced ? "Cuadrado" : "Desbalanceado"}</b></div>
+            </div>
+            <div className="callout" style={{ marginTop: 12, borderColor: totals.balanced ? "#22c55e" : "#ef4444", color: totals.balanced ? "#15803d" : "#b91c1c" }}>
+              {totals.balanced
+                ? "Débito = crédito. El asiento está cuadrado."
+                : `Diferencia de ${money(Math.abs(totals.debit - totals.credit))}. Revisa las líneas del asiento.`}
+            </div>
+          </>;
+        })()}
       </Drawer>
     </main>
   );

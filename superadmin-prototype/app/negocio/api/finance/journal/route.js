@@ -22,11 +22,29 @@ export async function GET(request) {
   try {
     const [entries, accounts] = await runAsTenant(tenantId, (tx) => [
       tx`
-        select id::text as id, number, entry_date, description, source_type,
-               total_debit::float as total_debit, total_credit::float as total_credit, status
-        from public.journal_entries
-        where tenant_id = ${tenantId}::uuid
-        order by entry_date desc, created_at desc limit 60
+        select je.id::text as id, je.number, je.entry_date, je.description, je.source_type,
+               je.total_debit::float as total_debit, je.total_credit::float as total_credit, je.status,
+               coalesce(detail.lines, '[]'::json) as lines
+        from public.journal_entries je
+        left join lateral (
+          select json_agg(json_build_object(
+            'id', jl.id::text,
+            'account_code', a.code,
+            'account_name', a.name,
+            'account_type', a.account_type,
+            'debit', jl.debit::float,
+            'credit', jl.credit::float,
+            'partner', p.name,
+            'ref_type', jl.ref_type,
+            'line_order', jl.line_order
+          ) order by jl.line_order) as lines
+          from public.journal_lines jl
+          join public.accounts a on a.id = jl.account_id
+          left join public.partners p on p.id = jl.partner_id
+          where jl.entry_id = je.id
+        ) detail on true
+        where je.tenant_id = ${tenantId}::uuid
+        order by je.entry_date desc, je.created_at desc limit 60
       `,
       tx`
         select code, name, account_type from public.accounts

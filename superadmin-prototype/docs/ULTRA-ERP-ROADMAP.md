@@ -312,3 +312,15 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 - [ ] Renovar el token antes de los 90 días; al vencer, `access.enabled` sigue en `true` pero `failed` crece: hay que reemplazar el secret.
 - [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
 - [ ] El código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.
+
+## Módulo contable/financiero (avance visible)
+
+Orden acordado con el usuario: primero pantallas útiles, después backend. Estado:
+
+- [x] **B1 — Detalle del asiento.** `GET /negocio/api/finance/journal` devuelve `lines` por asiento (código/nombre/tipo de cuenta, débito, crédito, tercero, tipo de referencia y orden). La tabla *Libro contable* es clicable y abre un `Drawer` con las líneas, totales y control **Cuadrado/Desbalanceado**. Verificación de solo lectura en producción sobre `t17_sandbox`: 60 asientos, 60 con líneas, 0 desbalanceados, y 0 filas visibles para otro tenant (RLS respetado). 112/112 tests.
+- [ ] **B2 — Plan de cuentas.** Mostrar `finance.accounts` (ya se descarga) con búsqueda, alta y baja sin borrar cuentas con movimientos.
+- [ ] **B3 — Balance de prueba.** Saldo inicial, débitos, créditos y saldo final por cuenta, con fila TOTAL y aviso si no cuadra.
+- [ ] **B4 — Estado de resultados.** Ingresos sin IVA, costos, utilidad bruta/operativa/neta y exportación CSV. Regla Samjuro: IVA incluido 19 %, utilidad = precio sin IVA − costo.
+- [ ] **B5 — Balance general.** Activo = Pasivo + Patrimonio a una fecha de corte.
+- [ ] **B6 — Reporte de IVA.** Base gravable, IVA debitado/creditado y saldo, con tasa vigente por fecha.
+- [ ] Bloque C (anulación/nota crédito, cierre de periodo, conciliación bancaria, cuentas por pagar y flujo de caja) y Bloque D (multi-moneda, consolidación, presupuesto vs real, auditoría y reglas de asientos), en ese orden.
