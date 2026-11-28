@@ -1154,8 +1154,9 @@ export default function BusinessPanel() {
           </button>
         </form>
         <p className="auth-subtitle" style={{ marginTop: 20 }}>
-          ¿No tienes contraseña o la olvidaste?{' '}
-          <a href="/negocio/recuperar">Crear o cambiar contraseña</a>
+          <a href="/negocio/recuperar"><b>¿Olvidaste contraseña?</b></a>
+          <br />
+          Cloudflare Access te enviará un PIN a tu correo para crear una contraseña nueva.
         </p>
       </div></div>
     );

@@ -116,6 +116,8 @@ export function Tenants({ ctx }) {
   const [plan, setPlan] = useState("todos");
   const [status, setStatus] = useState("todos");
   const [nuevo, setNuevo] = useState(false);
+  const [created, setCreated] = useState(null);
+  const [copied, setCopied] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", niche: "Retail", plan: "inicio", country: "Colombia" });
 
   const rows = tenants.filter((t) => {
@@ -135,7 +137,21 @@ export function Tenants({ ctx }) {
     };
     setTenants([t, ...tenants]); setNuevo(false);
     setForm({ name: "", email: "", niche: "Retail", plan: "inicio", country: "Colombia" });
-    toast("Negocio creado con acceso para " + t.email);
+    setCopied(false);
+    setCreated({ name: t.name, email: t.email });
+    toast("Negocio creado. Falta definir la contraseña del correo " + t.email);
+  };
+
+  const recoveryUrl = created
+    ? `${typeof window === "undefined" ? "" : window.location.origin}/negocio/recuperar`
+    : "";
+  const copyRecoveryLink = async () => {
+    try {
+      await navigator.clipboard.writeText(recoveryUrl);
+      setCopied(true);
+    } catch {
+      toast("No se pudo copiar; selecciona el enlace y cópialo manualmente");
+    }
   };
 
   return (
@@ -251,9 +267,28 @@ export function Tenants({ ctx }) {
           </select></Field>
         </div>
         <Field label="País"><input value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} /></Field>
-        <div className="callout">Al crear el negocio se activarán los módulos del plan y se dará acceso a su panel con <b>este correo</b>. Ese correo debe estar permitido en la política de Access del panel.</div>
+        <div className="callout">Al crear el negocio se activarán los módulos del plan y se vincula <b>este correo</b> como propietario. Después te daremos el enlace para que Cloudflare Access le envíe un PIN y defina su contraseña. El correo debe estar permitido en la política de Access de <code>/negocio/recuperar*</code>.</div>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <Btn onClick={() => setNuevo(false)}>Cancelar</Btn><Btn tone="primary" onClick={create}>Crear negocio</Btn>
+        </div>
+      </Modal>
+
+      <Modal open={!!created} onClose={() => setCreated(null)} title="Falta definir la contraseña"
+        subtitle={created ? `${created.name} · ${created.email}` : ""}>
+        <div className="callout green">El negocio quedó creado y su correo de acceso ya está vinculado como propietario.</div>
+        <p style={{ margin: "14px 0 8px" }}>
+          Cloudflare Access envía un <b>PIN de un solo uso</b> al correo cuando esa persona abre este enlace.
+          Con ese PIN crea su contraseña y luego entra al panel.
+        </p>
+        <div className="callout" style={{ wordBreak: "break-all" }}>{recoveryUrl}</div>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+          <Btn onClick={() => setCreated(null)}>Cerrar</Btn>
+          <Btn icon="⧉" onClick={copyRecoveryLink}>{copied ? "Enlace copiado" : "Copiar enlace"}</Btn>
+          <Btn tone="primary" icon="↗" onClick={() => window.open(recoveryUrl, "_blank", "noopener,noreferrer")}>Abrir enlace</Btn>
+        </div>
+        <div className="callout" style={{ marginTop: 14 }}>
+          Envíale este enlace al correo del negocio. Ese correo debe estar permitido en la aplicación de Access
+          de <code>/negocio/recuperar*</code>; si no está, Cloudflare no envía el PIN.
         </div>
       </Modal>
     </>
