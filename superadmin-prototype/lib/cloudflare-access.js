@@ -5,8 +5,12 @@
 //
 // Endpoints documentados por Cloudflare (API v4):
 //   GET  /accounts/{account_id}/access/apps
-//   GET  /accounts/{account_id}/access/apps/{app_id}/policies
-//   PUT  /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
+//   GET  /accounts/{account_id}/access/apps/{app_id}/policies       (políticas legacy de la app)
+//   PUT  /accounts/{account_id}/access/apps/{app_id}/policies/{id}  (solo legacy)
+//   GET  /accounts/{account_id}/access/policies                     (políticas reutilizables)
+//   PUT  /accounts/{account_id}/access/policies/{id}                (solo reutilizables)
+// Una política reutilizable aparece también en el listado de la app, pero Cloudflare
+// rechaza actualizarla por el endpoint de app: hay que usar el endpoint de cuenta.
 // Permiso mínimo del token: "Access: Apps and Policies Write" (o Zero Trust Write).
 //
 // Regla de seguridad: el correo se AÑADE a `include`; nunca se quita nada, nunca
@@ -95,10 +99,29 @@ export function createCloudflareAccessClient({
   }
 
   async function findRecoveryPolicy(targetAppId) {
-    if (policyId) return request(`/accounts/${accountId}/access/apps/${targetAppId}/policies/${policyId}`);
-    const policies = await paged(`/accounts/${accountId}/access/apps/${targetAppId}/policies`);
+    // Las políticas reutilizables se listan en la cuenta y también aparecen
+    // adjuntas a la app; se unifican por id para no tratarlas como ambiguas.
+    const reusable = await paged(`/accounts/${accountId}/access/policies`);
+
+    if (policyId) {
+      const reutilizable = reusable.find((policy) => policy?.id === policyId);
+      if (reutilizable) return { ...reutilizable, scope: "reusable" };
+      const legacy = await request(
+        `/accounts/${accountId}/access/apps/${targetAppId}/policies/${policyId}`
+      ).catch(() => null);
+      return legacy ? { ...legacy, scope: "app" } : null;
+    }
+
     const wanted = norm(policyName);
-    const matches = policies.filter((policy) => norm(policy?.name) === wanted);
+    const byId = new Map();
+    const attached = await paged(`/accounts/${accountId}/access/apps/${targetAppId}/policies`);
+    for (const policy of attached.filter((item) => norm(item?.name) === wanted)) {
+      byId.set(policy.id, { ...policy, scope: "app" });
+    }
+    for (const policy of reusable.filter((item) => norm(item?.name) === wanted)) {
+      byId.set(policy.id, { ...policy, scope: "reusable" });
+    }
+    const matches = [...byId.values()];
     return matches.length === 1 ? matches[0] : null;
   }
 
@@ -138,10 +161,10 @@ export function createCloudflareAccessClient({
 
         const body = policyBody(policy);
         body.include = [...include, { email: { email } }];
-        await request(
-          `/accounts/${accountId}/access/apps/${app.id}/policies/${policy.id}`,
-          { method: "PUT", body },
-        );
+        const path = policy.scope === "reusable"
+          ? `/accounts/${accountId}/access/policies/${policy.id}`
+          : `/accounts/${accountId}/access/apps/${app.id}/policies/${policy.id}`;
+        await request(path, { method: "PUT", body });
         return { ok: true, changed: true, email };
       } catch (error) {
         return { ok: false, reason: "error_api", detail: String(error?.message || error) };

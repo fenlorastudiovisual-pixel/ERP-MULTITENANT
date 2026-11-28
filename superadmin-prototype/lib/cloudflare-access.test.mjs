@@ -26,7 +26,7 @@ function policy(overrides = {}) {
   };
 }
 
-function fakeCloudflare({ apps = [APP], policies = [policy()] } = {}) {
+function fakeCloudflare({ apps = [APP], policies = [policy()], reusablePolicies = [] } = {}) {
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
     const { pathname } = new URL(url);
@@ -39,6 +39,7 @@ function fakeCloudflare({ apps = [APP], policies = [policy()] } = {}) {
     const id = pathname.split("/").pop();
     let result;
     if (pathname.endsWith("/access/apps")) result = apps;
+    else if (pathname.endsWith("/access/policies")) result = reusablePolicies;
     else if (/\/access\/apps\/[^/]+\/policies$/.test(pathname)) result = policies;
     else if (/\/access\/apps\/[^/]+\/policies\/[^/]+$/.test(pathname)) {
       if ((options.method || "GET") === "PUT") {
@@ -46,6 +47,12 @@ function fakeCloudflare({ apps = [APP], policies = [policy()] } = {}) {
         policies[index] = { ...policies[index], ...JSON.parse(options.body) };
       }
       result = policies.find((item) => item.id === id) || null;
+    } else if (/\/access\/policies\/[^/]+$/.test(pathname)) {
+      if ((options.method || "GET") === "PUT") {
+        const index = reusablePolicies.findIndex((item) => item.id === id);
+        reusablePolicies[index] = { ...reusablePolicies[index], ...JSON.parse(options.body) };
+      }
+      result = reusablePolicies.find((item) => item.id === id) || null;
     } else if (/\/access\/apps\/[^/]+$/.test(pathname)) {
       result = apps.find((item) => item.id === id) || null;
     } else {
@@ -53,7 +60,7 @@ function fakeCloudflare({ apps = [APP], policies = [policy()] } = {}) {
     }
     return { ok: true, status: 200, json: async () => ({ success: true, result }) };
   };
-  return { fetchImpl, calls, policies };
+  return { fetchImpl, calls, policies, reusablePolicies };
 }
 
 function clientFor(fetchImpl, overrides = {}) {
@@ -105,6 +112,47 @@ test("una segunda llamada es idempotente: no repite el PUT", async () => {
   await client.ensureRecoveryEmail("viejo@example.com");
   assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
   assert.equal(policies[0].include.length, 1);
+});
+
+test("política reutilizable: se actualiza por el endpoint de cuenta, no el de app", async () => {
+  const reutilizable = policy();
+  const { fetchImpl, calls, reusablePolicies } = fakeCloudflare({
+    policies: [reutilizable],
+    reusablePolicies: [reutilizable],
+  });
+  const result = await clientFor(fetchImpl).ensureRecoveryEmail("Nuevo@Example.com");
+  assert.deepEqual(result, { ok: true, changed: true, email: "nuevo@example.com" });
+  const put = calls.find((call) => call.method === "PUT");
+  assert.equal(put.pathname, `/client/v4/accounts/${ACCOUNT}/access/policies/pol-1`);
+  assert.equal(
+    calls.some((call) => call.method === "PUT" && call.pathname.includes("/access/apps/")),
+    false,
+  );
+  assert.deepEqual(put.body.include, [
+    { email: { email: "viejo@example.com" } },
+    { email: { email: "nuevo@example.com" } },
+  ]);
+  assert.equal(reusablePolicies[0].include.length, 2);
+});
+
+test("fail-closed: policy legacy y reutilizable con el mismo nombre pero distinto id", async () => {
+  const ambigua = fakeCloudflare({
+    policies: [policy({ id: "pol-1" })],
+    reusablePolicies: [policy({ id: "pol-2" })],
+  });
+  const result = await clientFor(ambigua.fetchImpl).ensureRecoveryEmail("owner@example.com");
+  assert.equal(result.reason, "policy_no_encontrada_o_ambigua");
+  assert.equal(ambigua.calls.some((call) => call.method === "PUT"), false);
+});
+
+test("policyId explícito reutilizable usa el endpoint de cuenta", async () => {
+  const { fetchImpl, calls } = fakeCloudflare({ reusablePolicies: [policy()] });
+  const result = await clientFor(fetchImpl, { policyId: "pol-1" }).ensureRecoveryEmail("owner@example.com");
+  assert.equal(result.ok, true);
+  assert.equal(
+    calls.find((call) => call.method === "PUT").pathname,
+    `/client/v4/accounts/${ACCOUNT}/access/policies/pol-1`,
+  );
 });
 
 test("fail-closed: decision no allow, regla abierta en include y correo inválido", async () => {

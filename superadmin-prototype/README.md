@@ -129,6 +129,8 @@ Verificación (solo nombres, nunca valores): `npx wrangler secret list` debe mos
 
 El cliente es **fail-closed**: solo acepta `decision=allow`, exige que la app y la policy sean únicas, añade el correo a `include` sin borrar nada y se niega si `include` ya contiene `Everyone`, *Login Methods* o *Authentication Method*. En esa policy los correos van en **Include** y **One-time PIN** debe ir en **Require**: si el PIN está en Include, las reglas se combinan con OR y cualquier persona con PIN podría entrar. Los correos anteriores **no se eliminan** automáticamente; la baja es manual en Zero Trust.
 
+Si `access.errors[].detail` dice `can not update reusable policies through this endpoint`, la política es **reutilizable** (se edita en Zero Trust → Access controls → Policies, no dentro de la app). El cliente ya detecta ese caso y la actualiza por `/accounts/{account_id}/access/policies/{policy_id}`; las políticas legacy siguen usando `/access/apps/{app_id}/policies/{policy_id}`. Ambas rutas se unifican por id para no confundir una política adjunta con dos distintas.
+
 ## Demos reales: de un negocio semilla a un cliente
 
 **Estado actual: en pausa.** La sección «Demos» existe en la consola, pero no muestra demos ni acciones. Lo que sigue describe el flujo que quedó documentado para reactivarlo más adelante; no se usa mientras el foco está en los ERP reales.

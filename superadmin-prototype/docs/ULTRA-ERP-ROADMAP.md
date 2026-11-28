@@ -308,6 +308,7 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 - [x] Redespliegue con `npm run deploy` y confirmación de que `/negocio` y los estáticos siguen en 200 en `erp.fenloravisual.com`.
 - [ ] En la app `ERP Multitenant - Recuperacion`, confirmar que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
 - [x] Verificado con sesión de Super Admin: `PUT /api/state` devuelve `access: { enabled: true, attempted: 1, added: 0, unchanged: 1, failed: 0, errors: [] }`. La primera ejecución añadió el correo del owner (`added ≥ 1`); la segunda lo reconoce (`unchanged: 1`, `added: 0`), confirmando la idempotencia. Si `failed > 0`, mirar `access.errors[].reason` (no contiene secretos).
+- [x] Corregido el fallo `can not update reusable policies through this endpoint`: `Acceso negocio` es una política reutilizable y se actualiza por `/access/policies/{id}`, no por el endpoint de app. El cliente distingue ambos tipos y falla cerrado ante ambigüedad de nombres. 112/112 tests.
 - [ ] Renovar el token antes de los 90 días; al vencer, `access.enabled` sigue en `true` pero `failed` crece: hay que reemplazar el secret.
 - [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
 - [ ] El código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.
