@@ -103,6 +103,22 @@ Si hay que crear el token de API otra vez:
 5. **Token expiration** → `7 days`. **Client IP address filtering** → vacío.
 6. **Continue to summary** → **Create Token** → **Copy**. Guárdalo solo en local, nunca en el repositorio.
 
+#### Alta automática de correos en Access (preparada, inactiva)
+
+`lib/cloudflare-access.js` ya está cableado en `PUT /api/state`: cuando se crea o cambia el correo de un negocio, ese correo se añade a la policy **`Acceso negocio`** de la app **`ERP Multitenant - Recuperacion`** (`negocio/recuperar*`). No se activa solo: necesita estos secrets del Worker (nombres, nunca valores):
+
+| Variable | Para qué |
+| --- | --- |
+| `CF_API_TOKEN` | Token con permiso **Access: Apps and Policies → Edit**. |
+| `CF_ACCOUNT_ID` | Cuenta de Cloudflare dueña de las aplicaciones Access. |
+| `CF_ACCESS_RECOVERY_APP_NAME` | Opcional; por defecto `ERP Multitenant - Recuperacion`. |
+| `CF_ACCESS_RECOVERY_POLICY_NAME` | Opcional; por defecto `Acceso negocio`. |
+| `CF_ACCESS_RECOVERY_APP_ID` / `CF_ACCESS_RECOVERY_POLICY_ID` | Opcionales; evitan buscar por nombre si hay ambigüedad. |
+
+Se guardan con `npx wrangler secret put CF_API_TOKEN` y `npx wrangler secret put CF_ACCOUNT_ID`. Las respuestas de `/api/state` incluyen `access: { enabled, attempted, added, unchanged, failed }`; si no hay token, `enabled: false` y no se hace ninguna llamada.
+
+El cliente es **fail-closed**: solo acepta `decision=allow`, exige que la app y la policy sean únicas, añade el correo a `include` sin borrar nada y se niega si `include` ya contiene `Everyone`, *Login Methods* o *Authentication Method*. En esa policy los correos van en **Include** y **One-time PIN** debe ir en **Require**: si el PIN está en Include, las reglas se combinan con OR y cualquier persona con PIN podría entrar. Los correos anteriores **no se eliminan** automáticamente; la baja es manual en Zero Trust.
+
 ## Demos reales: de un negocio semilla a un cliente
 
 **Estado actual: en pausa.** La sección «Demos» existe en la consola, pero no muestra demos ni acciones. Lo que sigue describe el flujo que quedó documentado para reactivarlo más adelante; no se usa mientras el foco está en los ERP reales.

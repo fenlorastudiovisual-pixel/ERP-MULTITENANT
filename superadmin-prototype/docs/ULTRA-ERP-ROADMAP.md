@@ -299,3 +299,12 @@ La pestaña **Ultra ERP** de `app/negocio/page.js` consume las APIs con la sesi�
 - No se crearon API keys ni suscripciones de webhook reales: no hay consumidor ni endpoint verificable. La verificación confirma 0/0 filas.
 - No se configuró OIDC ni se generó ninguna clave con una sesión real de `owner`: falta el IdP y una credencial de prueba. SSO y entregas quedan desactivados por diseño (default deny).
 - No se implementó SAML ni se inventó metadata o certificado de un proveedor.
+
+## Pendiente recordatorio: Access automático (no cerrar hasta organizar Samjuro)
+
+- [ ] Crear el token de Cloudflare con permiso **Access: Apps and Policies → Edit** siguiendo la receta del README (secreto local, nunca en el repo).
+- [ ] Guardar `CF_API_TOKEN` y `CF_ACCOUNT_ID` con `wrangler secret put` y volver a desplegar.
+- [ ] Confirmar en la app `ERP Multitenant - Recuperacion` que los correos están en **Include** y **One-time PIN** en **Require** (nunca el PIN en Include: las reglas Include son OR).
+- [ ] Probar alta/cambio de negocio y verificar que `PUT /api/state` devuelve `access.enabled: true` y `added: 1` con el correo real del propietario.
+- [ ] Cuando se recupere el correo corporativo de Samjuro, darlo de alta en la policy y retirar manualmente `sebasmon1611@gmail.com` si ya no debe ser owner temporal.
+- [ ] Recordar que el código ya está listo en `lib/cloudflare-access.js`; sin token queda inactivo y no llama a la API.

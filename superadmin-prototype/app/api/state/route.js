@@ -7,6 +7,7 @@ import { NextResponse } from "next/server";
 import { dbEnabled, runAsSuperAdmin } from "../../../lib/db";
 import { getSessionUser } from "../../../lib/auth";
 import { buildSyncQueries } from "../../../lib/state-sync";
+import { syncRecoveryAccessEmails } from "../../../lib/cloudflare-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -73,7 +74,23 @@ export async function PUT(request) {
       // las tablas operativas quedan sincronizadas en la misma transacción.
       ...buildSyncQueries(tx, payload),
     ]);
-    return NextResponse.json({ ok: true, mode: "neon", updatedAt: results[0]?.[0]?.updated_at });
+    // Access: los correos de los negocios se añaden a la policy de recuperación
+    // solo si hay token real. Un fallo de Access nunca impide guardar el ERP.
+    let access = { enabled: false, attempted: 0, added: 0, unchanged: 0, failed: 0 };
+    try {
+      const summary = await syncRecoveryAccessEmails(
+        (Array.isArray(payload.tenants) ? payload.tenants : []).map((tenant) => tenant?.email)
+      );
+      access = {
+        enabled: summary.enabled, attempted: summary.attempted, added: summary.added,
+        unchanged: summary.unchanged, failed: summary.failed,
+      };
+    } catch {
+      // fail-safe: se reporta desactivado, pero el estado ya quedó guardado.
+    }
+    return NextResponse.json({
+      ok: true, mode: "neon", updatedAt: results[0]?.[0]?.updated_at, access,
+    });
   } catch (error) {
     return serverError(error);
   }
